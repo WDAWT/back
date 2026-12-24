@@ -12,7 +12,7 @@ You need Docker.
 docker compose up
 ```
 
-This builds the API from the branch you are on, starts it with PostgreSQL and the S3 storage, and creates or updates the tables.
+This builds the API from the branch you are on, starts it with PostgreSQL and the S3 storage, and prepares the tables and the bucket of the images.
 
 - API documentation, where you can try every route: <http://localhost:8000/docs>
 - Health: <http://localhost:8000/health/live> and <http://localhost:8000/health/ready>
@@ -31,6 +31,7 @@ cp .env.example .env
 docker compose up -d --wait postgres storage
 uv sync
 uv run alembic upgrade head
+uv run python -m src.entrypoints.cli create-bucket # once
 uv run uvicorn src.main:app --reload
 ```
 

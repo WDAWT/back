@@ -31,6 +31,11 @@ securityContext:
     drop: [ALL]
   seccompProfile:
     type: RuntimeDefault
+resources:
+  requests:
+    memory: 128Mi
+  limits:
+    memory: 512Mi
 livenessProbe:
   httpGet:
     path: /health/live
@@ -41,6 +46,10 @@ readinessProbe:
     port: 8000
   timeoutSeconds: 3 # the API waits 2 seconds for the database
 ```
+
+The API uses about 100 MB of memory, and up to 360 MB for a moment when it converts the largest images it accepts. It converts them one at a time.
+
+Users send images of up to 5 MB, so the ingress must accept requests of that size. Ingress-nginx stops at 1 MB by default: set `nginx.ingress.kubernetes.io/proxy-body-size: 6m`.
 
 `/health/live` only says that the process answers. `/health/ready` returns 503 while the database does not answer or its schema is older than the code: the pod then receives no traffic, but is not restarted. A newer schema is accepted, so that the old pods keep working during a deployment.
 
@@ -56,7 +65,7 @@ The API checks them when it starts. If one is missing or invalid, it stops and n
 | `DATABASE_URL` | yes | `postgresql+asyncpg://user:password@host:5432/database`. Percent-encode the special characters of the password. |
 | `JWT_SECRET` | yes | At least 32 characters: `openssl rand -hex 32`. Use a different one for `dev` and `prod`. |
 | `S3_ENDPOINT_URL` | | Address the API uses to reach the storage |
-| `S3_PUBLIC_URL` | | Address browsers use to load the images |
+| `S3_PUBLIC_URL` | | Address browsers use to load the images. The API adds `/<bucket>/<key>`. |
 | `S3_REGION` | | `us-east-1` by default |
 | `S3_BUCKET` | | Name of the bucket |
 | `S3_ACCESS_KEY_ID` | yes | |
@@ -64,6 +73,32 @@ The API checks them when it starts. If one is missing or invalid, it stops and n
 | `FORWARDED_ALLOW_IPS` | | `*` if the API can only be reached through the ingress. It then trusts the `X-Forwarded-*` headers, which hold the client's address and `https`. |
 
 The image already contains its version: do not set `APP_VERSION`.
+
+## Bucket
+
+The images live in one bucket, where everyone can read an object and nobody can list them. This command creates the bucket if it is missing and sets its policy. Run it once before the first upload, for example with `kubectl exec` in the pod of the API, which already has the right variables. Running it again is harmless:
+
+```bash
+python -m src.entrypoints.cli create-bucket
+```
+
+If the credentials of the API are not allowed to do that, create the bucket yourself with this policy, where `wdawt` is the value of `S3_BUCKET`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::wdawt/*"]
+    }
+  ]
+}
+```
+
+The API then needs `s3:PutObject` and `s3:DeleteObject` on `wdawt/*`, and `s3:ListBucket` on `wdawt`.
 
 ## Migrations
 

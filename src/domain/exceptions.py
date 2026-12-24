@@ -17,6 +17,14 @@ class InvalidInputError(DomainError):
     code = "invalid_input"
 
 
+class InvalidImageError(InvalidInputError):
+    code = "invalid_image"
+
+
+class ImageTooLargeError(InvalidInputError):
+    code = "image_too_large"
+
+
 class AuthenticationError(DomainError):
     code = "authentication_failed"
 

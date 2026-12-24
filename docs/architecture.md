@@ -6,7 +6,7 @@ The backend follows a hexagonal architecture: business rules know nothing about 
         entrypoints                domain                 adapters
    (what triggers the app)     (business rules)     (technical details)
 
-   api, scheduler, cli  ──▶  services ──▶ ports  ◀──  sqlalchemy, s3, security
+   api, scheduler, cli  ──▶  services ──▶ ports  ◀──  sqlalchemy, s3, pillow, security
                                   │
                                   ▼
                                 model
@@ -26,7 +26,7 @@ The tables and the run-out calculation are described in [Database](database.md).
 
 ## Starting up
 
-`src/main.py` loads the settings, builds the container and passes it to `create_app`. Building the container opens no connection. Apart from `src/main.py`, only the migrations read the environment. Tests call `create_app` with their own container.
+`src/main.py` loads the settings, builds the container and passes it to `create_app`. Building the container opens no connection. Apart from `src/main.py`, only the migrations and the commands of `src/entrypoints/cli` read the environment. Tests call `create_app` with their own container.
 
 ## Transactions
 
@@ -74,6 +74,21 @@ A more precise error inherits from one of these and only changes its `code`. Eve
 ```
 
 Validation messages name the field but never repeat the value, which can be a password. Unexpected errors return a generic message, and the details stay in the logs.
+
+## Images
+
+Users and supplements each have a slot that holds one image (`ImageSlot`). `ImageService.replace` is the only way to fill it:
+
+1. The file is checked and converted by Pillow: JPEG, PNG or WebP according to its content, 5 MB and 25 megapixels at most (14 for WebP). The result is a WebP, turned the right way up, in sRGB, shrunk to the size of the slot and without metadata such as the position of a photo.
+2. It is uploaded under a new key, such as `users/{user_id}/avatar/{uuid}.webp`.
+3. The use case saves the key in the database.
+4. The old image is deleted. If step 3 fails, the new one is deleted instead.
+
+The database stores the key, and `ImageStorage.public_url` builds the address. Images are public, but the bucket cannot be listed. A key never changes content, so browsers keep the images for a year.
+
+A route receives an image as the raw body of the request, with the helper of `src/entrypoints/api/uploads.py`. Reading stops at 5 MB, and nothing is written to disk.
+
+The storage adapter only uses standard S3 calls, so changing server only takes other environment variables.
 
 ## Tests
 

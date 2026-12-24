@@ -35,8 +35,8 @@ services:
     depends_on:
       migrate:
         condition: service_completed_successfully
-      storage:
-        condition: service_healthy
+      create-bucket:
+        condition: service_completed_successfully
     healthcheck:
       <<: *healthcheck
       test:
@@ -53,6 +53,16 @@ services:
     command: [alembic, upgrade, head]
     depends_on:
       postgres:
+        condition: service_healthy
+
+  # Creates the bucket of the images, then stops.
+  create-bucket:
+    <<: *app
+    image: wdawt-api # built by the api service
+    pull_policy: never
+    command: [python, -m, src.entrypoints.cli, create-bucket]
+    depends_on:
+      storage:
         condition: service_healthy
 
   postgres:
