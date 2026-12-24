@@ -140,7 +140,7 @@ The history of the doses of a supplement. Changing the dose adds a row, so that 
 | `supplement_id` | `uuid` | primary key with `starts_on`, references `supplements` | What is taken |
 | `starts_on` | `date` | primary key with `supplement_id` | First day of this dose |
 | `dose_amount` | `numeric(10,3)` | greater than 0 | Quantity per intake, in `dose_unit` |
-| `intakes_per_day` | `smallint` | at least 1 | Number of intakes on a day it is taken |
+| `intakes_per_day` | `smallint` | at least 1 | Number of intakes on a day it is taken. The API refuses more than 100. |
 | `days_per_week` | `smallint` | from 1 to 7 | Number of days it is taken each week, 7 if the user does not say |
 
 - The current dose is the latest one. It is the only one the API shows.

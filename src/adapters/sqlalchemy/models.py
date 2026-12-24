@@ -20,7 +20,7 @@ from sqlalchemy import (
     String,
     func,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
 class Base(DeclarativeBase):
@@ -91,6 +91,14 @@ class SupplementRow(Base):
     timing: Mapped[str | None] = mapped_column(String(200))
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
+
+    # From the oldest to the current one, always read and written with the supplement.
+    doses: Mapped[list[DoseRow]] = relationship(
+        order_by="DoseRow.starts_on",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     __table_args__ = (
         CheckConstraint("name <> ''", name="name_not_empty"),

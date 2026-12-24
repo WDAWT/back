@@ -35,6 +35,14 @@ class WrongPasswordError(InvalidInputError):
     code = "wrong_password"
 
 
+class InvalidDoseError(InvalidInputError):
+    code = "invalid_dose"
+
+
+class InvalidPurchaseUrlError(InvalidInputError):
+    code = "invalid_purchase_url"
+
+
 class InvalidImageError(InvalidInputError):
     code = "invalid_image"
 
