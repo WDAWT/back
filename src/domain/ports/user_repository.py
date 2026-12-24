@@ -9,6 +9,14 @@ class UserRepository(ABC):
     async def get(self, user_id: UUID) -> User | None: ...
 
     @abstractmethod
+    async def lock(self, user_id: UUID) -> User:
+        """Reads a user in order to change it.
+
+        Nobody else can change it before the end of the transaction, so two simultaneous changes
+        cannot overwrite each other. Raises `NotFoundError`.
+        """
+
+    @abstractmethod
     async def get_by_email(self, email: str) -> User | None: ...
 
     @abstractmethod
@@ -17,4 +25,4 @@ class UserRepository(ABC):
 
     @abstractmethod
     async def update(self, user: User) -> None:
-        """Raises the same errors as `add`."""
+        """Only after `lock`. Raises the same errors as `add`."""

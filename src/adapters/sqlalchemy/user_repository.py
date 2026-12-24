@@ -11,6 +11,7 @@ from src.domain.ports.user_repository import UserRepository
 
 class SqlAlchemyUserRepository(SqlAlchemyRepository[User, UserRow], UserRepository):
     row_type = UserRow
+    not_found = "User not found"
     conflicts: ClassVar = {
         "uq_users_email": EmailTakenError,
         "uq_users_username": UsernameTakenError,

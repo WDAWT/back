@@ -15,6 +15,6 @@ async def change_password(
 ) -> TokensResponse:
     """Logs out your other devices, and returns new tokens for this one."""
     tokens = await services.auth.change_password(
-        user, body.current_password.get_secret_value(), body.new_password.get_secret_value()
+        user.id, body.current_password.get_secret_value(), body.new_password.get_secret_value()
     )
     return TokensResponse.of(tokens)

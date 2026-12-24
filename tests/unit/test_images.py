@@ -22,6 +22,9 @@ class BrokenStorage(InMemoryImageStorage):
     async def delete(self, key: str) -> None:
         raise ConnectionError("storage unreachable")
 
+    async def delete_prefix(self, prefix: str) -> None:
+        raise ConnectionError("storage unreachable")
+
 
 class Row:
     """The column that holds the key of the image."""
@@ -29,10 +32,11 @@ class Row:
     def __init__(self, key: str | None = None) -> None:
         self.key = key
 
-    async def save(self, key: str) -> None:
-        self.key = key
+    async def save(self, key: str) -> str | None:
+        old_key, self.key = self.key, key
+        return old_key
 
-    async def refuse(self, key: str) -> None:
+    async def refuse(self, key: str) -> str | None:
         raise RuntimeError("database unreachable")
 
 
@@ -84,7 +88,7 @@ async def test_the_first_image_is_converted_stored_and_saved(
 ) -> None:
     row = Row()
 
-    key = await images.replace(AVATAR, b"photo", old_key=None, save=row.save)
+    key = await images.replace(AVATAR, b"photo", row.save)
 
     assert row.key == key
     assert storage.images == {key: b"photo, 512 px"}
@@ -96,10 +100,11 @@ async def test_the_old_image_is_there_until_the_new_one_is_saved(
     storage.images["old"] = b"old photo"
     during_save: set[str] = set()
 
-    async def save(key: str) -> None:
+    async def save(key: str) -> str:
         during_save.update(storage.images)
+        return "old"
 
-    key = await images.replace(AVATAR, b"photo", old_key="old", save=save)
+    key = await images.replace(AVATAR, b"photo", save)
 
     assert during_save == {"old", key}
     assert set(storage.images) == {key}
@@ -112,7 +117,7 @@ async def test_a_failed_save_keeps_the_old_image_only(
     row = Row("old")
 
     with pytest.raises(RuntimeError, match="database unreachable"):
-        await images.replace(AVATAR, b"photo", old_key="old", save=row.refuse)
+        await images.replace(AVATAR, b"photo", row.refuse)
 
     assert row.key == "old"
     assert storage.images == {"old": b"old photo"}
@@ -124,9 +129,7 @@ async def test_the_new_image_stays_when_the_old_one_cannot_be_deleted(
     storage = BrokenStorage()
     row = Row("old")
 
-    key = await ImageService(storage, FakeImageConverter()).replace(
-        AVATAR, b"photo", old_key="old", save=row.save
-    )
+    key = await ImageService(storage, FakeImageConverter()).replace(AVATAR, b"photo", row.save)
 
     assert row.key == key
     assert key in storage.images
@@ -137,15 +140,32 @@ async def test_a_failed_save_is_reported_even_if_the_storage_fails_too() -> None
     images = ImageService(BrokenStorage(), FakeImageConverter())
 
     with pytest.raises(RuntimeError, match="database unreachable"):
-        await images.replace(AVATAR, b"photo", old_key=None, save=Row().refuse)
+        await images.replace(AVATAR, b"photo", Row().refuse)
 
 
 async def test_a_file_over_5_mb_is_refused(
     storage: InMemoryImageStorage, images: ImageService
 ) -> None:
-    await images.replace(AVATAR, b"x" * MAX_FILE_BYTES, old_key=None, save=Row().save)
+    await images.replace(AVATAR, b"x" * MAX_FILE_BYTES, Row().save)
 
     with pytest.raises(ImageTooLargeError, match="5 MB"):
-        await images.replace(AVATAR, b"x" * (MAX_FILE_BYTES + 1), old_key=None, save=Row().save)
+        await images.replace(AVATAR, b"x" * (MAX_FILE_BYTES + 1), Row().save)
 
     assert len(storage.images) == 1
+
+
+async def test_deleting_everything_stops_if_the_storage_fails(
+    storage: InMemoryImageStorage, images: ImageService
+) -> None:
+    storage.images = {f"{user_prefix(USER)}a": b"", f"{user_prefix(SUPPLEMENT)}b": b""}
+
+    await images.delete_all(user_prefix(USER))
+
+    assert set(storage.images) == {f"{user_prefix(SUPPLEMENT)}b"}
+    with pytest.raises(ConnectionError):
+        await ImageService(BrokenStorage(), FakeImageConverter()).delete_all(user_prefix(USER))
+
+
+def test_the_address_of_an_image(images: ImageService) -> None:
+    assert images.url("users/1/avatar/1.webp") == "https://images.test/users/1/avatar/1.webp"
+    assert images.url(None) is None

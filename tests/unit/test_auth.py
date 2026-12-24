@@ -103,7 +103,7 @@ async def test_a_new_password_that_is_too_short_is_refused(auth: AuthService) ->
 
     user = await auth.authenticate((await register(auth)).access)
     with pytest.raises(InvalidPasswordError):
-        await auth.change_password(user, PASSWORD, "1234567")
+        await auth.change_password(user.id, PASSWORD, "1234567")
 
 
 async def test_login_ignores_the_case_of_the_address(auth: AuthService) -> None:
@@ -190,7 +190,7 @@ async def test_changing_the_password_logs_out_the_other_devices(
     clock.advance(SECOND)
 
     user = await auth.authenticate(computer.access)
-    renewed = await auth.change_password(user, PASSWORD, "another password")
+    renewed = await auth.change_password(user.id, PASSWORD, "another password")
 
     for tokens in (phone, computer):
         with pytest.raises(InvalidRefreshTokenError):
@@ -211,7 +211,7 @@ async def test_changing_the_password_requires_the_current_one(
     user = await auth.authenticate(tokens.access)
 
     with pytest.raises(WrongPasswordError):
-        await auth.change_password(user, "a wrong password", "another password")
+        await auth.change_password(user.id, "a wrong password", "another password")
 
     assert work.saved_users == {user.id: user}
     assert await auth.refresh(tokens.refresh)
