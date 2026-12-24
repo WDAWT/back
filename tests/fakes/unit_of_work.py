@@ -5,6 +5,7 @@ from typing import Self
 from uuid import UUID
 
 from src.domain.exceptions import EmailTakenError, NotFoundError, UsernameTakenError
+from src.domain.model.page import Page
 from src.domain.model.token import RefreshToken
 from src.domain.model.user import User
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
@@ -37,6 +38,13 @@ class InMemoryUserRepository(UserRepository):
 
     async def update(self, user: User) -> None:
         await self.add(user)
+
+    async def page(self, limit: int, offset: int) -> Page[User]:
+        users = sorted(self._users.values(), key=lambda user: user.username.lower())
+        return Page(users[offset : offset + limit], len(users))
+
+    async def delete(self, user_id: UUID) -> None:
+        self._users.pop(user_id, None)
 
 
 class InMemoryRefreshTokenRepository(RefreshTokenRepository):
