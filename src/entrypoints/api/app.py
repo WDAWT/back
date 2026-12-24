@@ -1,3 +1,6 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -10,10 +13,17 @@ API_PREFIX = "/api/v1"
 
 def create_app(container: Container) -> FastAPI:
     settings = container.settings
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        yield
+        await container.database.close()
+
     app = FastAPI(
         title="WDAWT",
         description="What Drugs Are We Taking: share and track the food supplements you take.",
         version=settings.app_version,
+        lifespan=lifespan,
     )
     app.state.container = container
 

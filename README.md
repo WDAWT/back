@@ -12,13 +12,15 @@ You need Docker.
 docker compose up
 ```
 
-This builds the API from the branch you are on, and starts it with PostgreSQL and the S3 storage.
+This builds the API from the branch you are on, starts it with PostgreSQL and the S3 storage, and prepares the tables and the bucket of the images.
 
 - API documentation, where you can try every route: <http://localhost:8000/docs>
 - Health: <http://localhost:8000/health/live> and <http://localhost:8000/health/ready>
 - Storage console: <http://localhost:9001/rustfs/console/>, with the `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` of `.env.example`
 
 After switching to another branch, stop with Ctrl+C and run the same command again: the API is rebuilt every time. `docker compose down` removes the containers and keeps the data. Add `-v` to delete the data too.
+
+If `migrate` stops with `Can't locate revision`, the database comes from a branch with a newer schema: delete the data and start again.
 
 ## Work on the code
 
@@ -28,6 +30,7 @@ You also need [uv](https://docs.astral.sh/uv/). Keep the services in Docker and 
 cp .env.example .env
 docker compose up -d --wait postgres storage
 uv sync
+uv run alembic upgrade head
 uv run python -m src.entrypoints.cli create-bucket # once
 uv run uvicorn src.main:app --reload
 ```
@@ -43,6 +46,8 @@ uv run lint-imports
 uv run pytest tests/unit --cov=src/domain --cov-fail-under=80
 uv run pytest tests/integration # needs the services: docker compose up -d --wait postgres storage
 ```
+
+The integration tests create their own database next to yours, and delete it at the end.
 
 Every pull request goes through the same checks, then builds, starts and scans the image on both architectures.
 

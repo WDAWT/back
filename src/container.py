@@ -4,6 +4,7 @@ from dataclasses import dataclass
 
 from src.adapters.pillow.image_converter import PillowImageConverter
 from src.adapters.s3.image_storage import S3ImageStorage
+from src.adapters.sqlalchemy.database import Database
 from src.config import Settings
 from src.domain.ports.image_storage import ImageStorage
 from src.domain.services.images import ImageService
@@ -12,14 +13,17 @@ from src.domain.services.images import ImageService
 @dataclass(frozen=True)
 class Container:
     settings: Settings
+    database: Database
     image_storage: ImageStorage
     images: ImageService
 
 
 def build_container(settings: Settings) -> Container:
+    """Opens no connection: the API starts even when its services are not ready."""
     image_storage = build_image_storage(settings)
     return Container(
         settings=settings,
+        database=Database(settings.database_url.get_secret_value()),
         image_storage=image_storage,
         images=ImageService(image_storage, PillowImageConverter()),
     )

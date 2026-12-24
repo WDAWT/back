@@ -1,7 +1,10 @@
+from http import HTTPStatus
 from typing import Literal
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
+
+from src.entrypoints.api.errors import ErrorResponse
 
 router = APIRouter(prefix="/health", tags=["health"])
 
@@ -20,7 +23,18 @@ async def live(request: Request) -> LiveResponse:
     return LiveResponse(version=request.app.state.container.settings.app_version)
 
 
-@router.get("/ready", summary="The API can receive traffic")
-async def ready() -> ReadyResponse:
-    # Lot 4 adds the database check.
+@router.get(
+    "/ready",
+    summary="The API can receive traffic",
+    responses={
+        503: {
+            "model": ErrorResponse,
+            "description": "The database does not answer, or its schema is older than the API",
+        }
+    },
+)
+async def ready(request: Request) -> ReadyResponse:
+    problem = await request.app.state.container.database.problem()
+    if problem:
+        raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, problem)
     return ReadyResponse()
