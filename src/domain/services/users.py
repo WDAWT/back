@@ -75,6 +75,9 @@ class UserService:
         """Deletes the account, everything that depends on it, and its images."""
         async with self._unit_of_work() as work:
             await work.users.lock(user_id)
+            # The sessions first. If one is being renewed at the same time, the two requests would
+            # otherwise wait for each other, and the database would cancel one of them.
+            await work.refresh_tokens.revoke_all(user_id, self._clock.now())
             await work.users.delete(user_id)
             await self._images.delete_all(user_prefix(user_id))
             await work.commit()

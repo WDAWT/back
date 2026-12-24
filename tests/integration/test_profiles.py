@@ -7,8 +7,10 @@ import httpx
 import pytest
 from sqlalchemy import text
 
+from src.adapters.sqlalchemy.refresh_token_repository import SqlAlchemyRefreshTokenRepository
 from src.container import Container
 from src.domain.model.image import MAX_FILE_BYTES, ImageSlot
+from src.domain.model.token import RefreshToken
 from tests.integration.helpers import PASSWORD, a_photo, bearer, is_gone, register
 
 USERS = "/api/v1/users"
@@ -277,6 +279,29 @@ async def test_an_account_deleted_during_an_upload_leaves_no_image(
     assert response.status_code == 404
     assert is_gone(await anonymous.get(urls[0]))
     assert (await client.get(USERS)).json() == {"items": [], "total": 0}
+
+
+async def test_an_account_is_deleted_even_if_its_session_is_being_renewed(
+    client: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    alice = await register(client)
+    add = SqlAlchemyRefreshTokenRepository.add
+    deletions: list[asyncio.Task[httpx.Response]] = []
+
+    async def slow_add(repository: SqlAlchemyRefreshTokenRepository, token: RefreshToken) -> None:
+        # The worst moment: the old token is revoked and the new one is not saved yet.
+        deletions.append(asyncio.create_task(client.delete(ME, headers=bearer(alice))))
+        await asyncio.sleep(0.3)
+        await add(repository, token)
+
+    monkeypatch.setattr(SqlAlchemyRefreshTokenRepository, "add", slow_add)
+
+    refresh = {"refresh_token": alice["refresh_token"]}
+    renewed = await client.post("/api/v1/auth/refresh", json=refresh)
+
+    assert renewed.status_code == 200
+    assert (await deletions[0]).status_code == 204
+    assert (await client.get(ME, headers=bearer(renewed.json()))).status_code == 401
 
 
 async def test_only_an_admin_deletes_the_account_of_someone_else(
