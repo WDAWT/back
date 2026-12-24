@@ -108,7 +108,7 @@ The API never changes the tables itself. The command, run with the same image an
 alembic upgrade head
 ```
 
-New images are deployed automatically, so run it in a job that Argo CD starts before each deployment. If it fails, the previous version stays in place.
+New images are deployed automatically, so run it in a job that Argo CD completes before it updates the API. If it fails, the previous version stays in place.
 
 ```yaml
 apiVersion: batch/v1
@@ -116,8 +116,9 @@ kind: Job
 metadata:
   name: wdawt-migrate
   annotations:
-    argocd.argoproj.io/hook: PreSync
+    argocd.argoproj.io/hook: Sync
     argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
 spec:
   backoffLimit: 3
   template:
@@ -130,7 +131,16 @@ spec:
           # Same env and securityContext as the API.
 ```
 
-This job starts before anything else in its Application. PostgreSQL and the Secret it reads must therefore exist already, for example in another Application.
+Argo CD deploys the waves in order and waits until each one is healthy, so one Application can hold everything:
+
+| Wave | Content |
+|---|---|
+| `-3` | configuration and Secrets |
+| `-2` | PostgreSQL and the storage |
+| `-1` | this job |
+| `0` | the API |
+
+Put nothing after the API, neither a later wave nor a `PostSync` hook: Argo CD would wait until the API is healthy, and a broken version would block the deployment of its fix.
 
 To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
 

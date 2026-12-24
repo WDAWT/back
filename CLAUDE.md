@@ -48,7 +48,7 @@ See `docs/architecture.md`. In short:
 | Moving tag, for manual use | `dev` | `latest` |
 | Git tag and release with changelog | no | yes, `v0.1.0` |
 
-The image is `ghcr.io/wdawt/back`, for `linux/amd64` and `linux/arm64`. The cluster runs on arm64. Argo CD deploys new tags automatically, so migrations run in a `PreSync` job. Locally, `docker compose up` rebuilds the API from the current branch and starts it with its services, in the `dev` context. The defaults come from `.env.example`, and a `.env` file overrides them.
+The image is `ghcr.io/wdawt/back`, for `linux/amd64` and `linux/arm64`. The cluster runs on arm64. Argo CD deploys new tags automatically, so migrations run in a job that must succeed before the API is updated. Locally, `docker compose up` rebuilds the API from the current branch and starts it with its services, in the `dev` context. The defaults come from `.env.example`, and a `.env` file overrides them.
 
 1. Branch from `develop`, for example `feat/5-supplements`.
 2. Open a pull request to `develop` and fix it until the CI is green.
