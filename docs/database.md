@@ -107,7 +107,7 @@ erDiagram
 | `id` | `uuid` | primary key | Identifier |
 | `user_id` | `uuid` | references `users`, index | Who is logged in |
 | `token_hash` | `varchar(64)` | unique | SHA-256 of the token. The token itself is never stored. |
-| `expires_at` | `timestamptz` | | 30 days after `created_at`. Each use gives a new token, so only 30 days without a visit log the user out. |
+| `expires_at` | `timestamptz` | | 30 days after `created_at`. Each use gives a new token, so a user who comes back within 30 days stays logged in. |
 | `revoked_at` | `timestamptz` | optional | Set when the token is used, on logout and on password change |
 | `created_at` | `timestamptz` | | Creation |
 
@@ -144,8 +144,8 @@ The history of the doses of a supplement. Changing the dose adds a row, so that 
 | `days_per_week` | `smallint` | from 1 to 7 | Number of days it is taken each week, 7 if the user does not say |
 
 - The current dose is the latest one. It is the only one the API shows.
-- A supplement always has at least one dose, created with it. It also applies to the days before, for a purchase made earlier.
-- There is one dose per day at most: a second change on the same day replaces the first.
+- A supplement always has at least one dose, created with it. The first one also applies to the days before it, for a purchase made earlier.
+- A new dose applies from today, or from an earlier day given by the user. It replaces the doses that start on that day or later, so a mistake can be corrected and there is one dose per day at most.
 - The unit cannot change once a restock exists. Before that, changing it erases the previous doses, which were counted in the old unit.
 
 ### `restocks`
