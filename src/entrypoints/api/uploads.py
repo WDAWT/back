@@ -3,7 +3,9 @@
 A multipart form would go through a temporary file, which a read-only filesystem refuses.
 
     @router.put("/users/me/avatar", openapi_extra=IMAGE_BODY)
-    async def put_avatar(image: UploadedImage) -> ...:
+    async def put_avatar(user: CurrentUser, image: UploadedImage) -> ...:
+
+The user comes first, so that the file of a visitor is refused without being read.
 """
 
 from typing import Annotated, Any

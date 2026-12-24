@@ -1,0 +1,445 @@
+"""Supplements through the API, on the real database and the real storage."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from decimal import Decimal
+from typing import Any
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from sqlalchemy import text
+
+from src.adapters.system_clock import SystemClock
+from src.container import Container
+from src.domain.exceptions import NotFoundError
+from src.domain.model.image import MAX_FILE_BYTES
+from src.domain.model.supplement import DoseUnit
+from tests.integration.helpers import PASSWORD, a_photo, bearer, is_gone, register
+
+API = "/api/v1"
+MINIMAL = {"name": "Magnesium", "dose_amount": 2, "dose_unit": "capsule", "intakes_per_day": 2}
+COMPLETE = MINIMAL | {
+    "days_per_week": 5,
+    "description": "Bisglycinate.\nFor the muscles.",
+    "purchase_url": "https://example.com/magnesium",
+    "affiliate_code": "ALICE10",
+    "strength": "400 mg par gélule",
+    "timing": "au réveil et au coucher",
+}
+
+type Headers = dict[str, str]
+
+
+@pytest.fixture
+async def alice(client: httpx.AsyncClient) -> Headers:
+    return bearer(await register(client, "Alice"))
+
+
+@pytest.fixture
+async def bob(client: httpx.AsyncClient) -> Headers:
+    return bearer(await register(client, "Bob"))
+
+
+@pytest.fixture
+async def admin(client: httpx.AsyncClient, container: Container) -> Headers:
+    await container.auth.create_admin("root@example.com", "Root", PASSWORD)
+    account = {"email": "root@example.com", "password": PASSWORD}
+    return bearer((await client.post(f"{API}/auth/login", json=account)).json())
+
+
+async def add(client: httpx.AsyncClient, owner: Headers, **fields: object) -> dict[str, Any]:
+    response = await client.post(f"{API}/supplements", json=MINIMAL | fields, headers=owner)
+    assert response.status_code == 201, response.text
+    supplement: dict[str, Any] = response.json()
+    return supplement
+
+
+def path(supplement: dict[str, Any]) -> str:
+    return f"{API}/supplements/{supplement['id']}"
+
+
+async def doses(container: Container, supplement: dict[str, Any]) -> list[tuple[int, float, int]]:
+    """How many days ago each dose started, its amount and its number of days per week."""
+    async with container.database.engine.connect() as connection:
+        rows = await connection.execute(
+            text(
+                "SELECT (now() AT TIME ZONE 'Europe/Paris')::date - starts_on,"
+                " dose_amount::float, days_per_week"
+                " FROM doses WHERE supplement_id = :id ORDER BY starts_on"
+            ),
+            {"id": supplement["id"]},
+        )
+        return [(row[0], row[1], row[2]) for row in rows]
+
+
+async def test_a_visitor_reads_a_program_and_a_supplement(
+    client: httpx.AsyncClient, alice: Headers
+) -> None:
+    created = await add(client, alice, **COMPLETE)
+    await client.put(f"{path(created)}/image", content=a_photo(), headers=alice)
+
+    supplement = (await client.get(path(created))).json()
+    program = await client.get(f"{API}/users/{created['owner_id']}/supplements")
+
+    # Everything a visitor can see, and nothing else: no restock, no stock, no reminder.
+    assert supplement == COMPLETE | {
+        "id": created["id"],
+        "owner_id": created["owner_id"],
+        "image_url": supplement["image_url"],
+    }
+    assert supplement["image_url"].endswith(".webp")
+    assert program.status_code == 200
+    assert program.json() == [supplement]
+
+
+async def test_only_the_name_and_the_dose_are_required(
+    client: httpx.AsyncClient, alice: Headers
+) -> None:
+    created = await add(client, alice)
+
+    assert created == MINIMAL | {
+        "id": created["id"],
+        "owner_id": created["owner_id"],
+        "days_per_week": 7,
+        "description": None,
+        "image_url": None,
+        "purchase_url": None,
+        "affiliate_code": None,
+        "strength": None,
+        "timing": None,
+    }
+
+
+async def test_a_program_goes_from_the_first_added_to_the_last(
+    client: httpx.AsyncClient, alice: Headers, bob: Headers
+) -> None:
+    names = ["Zinc", "Creatine", "Magnesium"]
+    created = [await add(client, alice, name=name) for name in names]
+    await add(client, bob, name="Whey")
+    await client.patch(path(created[0]), json={"timing": "at noon"}, headers=alice)
+
+    program = await client.get(f"{API}/users/{created[0]['owner_id']}/supplements")
+
+    assert [supplement["name"] for supplement in program.json()] == names
+
+
+async def test_an_empty_program_is_not_an_error_but_an_unknown_user_is(
+    client: httpx.AsyncClient, container: Container
+) -> None:
+    alice = await container.auth.authenticate((await register(client))["access_token"])
+
+    empty = await client.get(f"{API}/users/{alice.id}/supplements")
+    unknown = await client.get(f"{API}/users/{uuid4()}/supplements")
+
+    assert (empty.status_code, empty.json()) == (200, [])
+    assert (unknown.status_code, unknown.json()["message"]) == (404, "User not found")
+
+
+@pytest.mark.parametrize("amount", [0.001, 0.1, 2.5, 9999999.999, "1.25"])
+async def test_a_dose_keeps_its_exact_value(
+    client: httpx.AsyncClient, alice: Headers, amount: float | str
+) -> None:
+    created = await add(client, alice, dose_amount=amount)
+
+    assert (await client.get(path(created))).json()["dose_amount"] == float(amount)
+
+
+@pytest.mark.parametrize(
+    ("changes", "code"),
+    [
+        ({"name": None}, "validation_error"),
+        ({"name": " "}, "invalid_input"),
+        ({"name": "x" * 101}, "invalid_input"),
+        ({"name": "x\0"}, "validation_error"),
+        ({"dose_amount": None}, "validation_error"),
+        ({"dose_amount": 0}, "invalid_dose"),
+        ({"dose_amount": 0.0001}, "invalid_dose"),
+        ({"dose_amount": 1e300}, "invalid_dose"),
+        ({"dose_amount": "NaN"}, "validation_error"),
+        ({"dose_amount": "sNaN"}, "validation_error"),
+        ({"dose_amount": "Infinity"}, "validation_error"),
+        ({"dose_unit": "pill"}, "validation_error"),
+        ({"intakes_per_day": 0}, "invalid_dose"),
+        ({"intakes_per_day": 40000}, "invalid_dose"),
+        ({"intakes_per_day": 1.5}, "validation_error"),
+        ({"days_per_week": 8}, "invalid_dose"),
+        ({"purchase_url": "javascript:alert(1)"}, "invalid_purchase_url"),
+    ],
+    ids=str,
+)
+async def test_the_same_values_are_refused_when_adding_and_when_editing(
+    client: httpx.AsyncClient, alice: Headers, changes: dict[str, object], code: str
+) -> None:
+    created = await add(client, alice)
+
+    adding = await client.post(f"{API}/supplements", json=MINIMAL | changes, headers=alice)
+    editing = await client.patch(path(created), json=changes, headers=alice)
+
+    assert [(r.status_code, r.json()["code"]) for r in (adding, editing)] == [(422, code)] * 2
+    program = await client.get(f"{API}/users/{created['owner_id']}/supplements")
+    assert program.json() == [created]
+
+
+@pytest.mark.parametrize("missing", list(MINIMAL))
+async def test_a_required_field_is_missing(
+    client: httpx.AsyncClient, alice: Headers, missing: str
+) -> None:
+    body = {name: value for name, value in MINIMAL.items() if name != missing}
+
+    response = await client.post(f"{API}/supplements", json=body, headers=alice)
+
+    assert response.status_code == 422
+    assert missing in response.json()["message"]
+
+
+async def test_editing_tells_a_missing_field_from_a_cleared_one(
+    client: httpx.AsyncClient, alice: Headers
+) -> None:
+    created = await add(client, alice, **COMPLETE)
+
+    response = await client.patch(
+        path(created), json={"name": "Zinc", "purchase_url": None}, headers=alice
+    )
+
+    assert response.status_code == 200
+    assert response.json() == created | {"name": "Zinc", "purchase_url": None}
+    assert (await client.get(path(created))).json() == response.json()
+
+
+async def test_a_new_dose_keeps_the_history_until_the_unit_changes(
+    client: httpx.AsyncClient, container: Container, alice: Headers
+) -> None:
+    created = await add(client, alice)
+    async with container.database.engine.begin() as connection:
+        await connection.execute(text("UPDATE doses SET starts_on = starts_on - 10"))
+
+    await client.patch(path(created), json={"dose_amount": 3}, headers=alice)
+    await client.patch(path(created), json={"dose_amount": 4, "days_per_week": 3}, headers=alice)
+    await client.patch(path(created), json={"name": "Zinc"}, headers=alice)
+
+    assert await doses(container, created) == [(10, 2, 7), (0, 4, 3)]
+    edited = (await client.get(path(created))).json()
+    assert edited == created | {"name": "Zinc", "dose_amount": 4, "days_per_week": 3}
+
+    await client.patch(path(created), json={"dose_unit": "gram"}, headers=alice)
+
+    assert await doses(container, created) == [(0, 4, 3)]
+
+
+async def test_a_simultaneous_change_waits_then_starts_from_the_new_dose(
+    client: httpx.AsyncClient, container: Container, alice: Headers
+) -> None:
+    created = await add(client, alice)
+    async with container.database.engine.begin() as connection:
+        await connection.execute(text("UPDATE doses SET starts_on = starts_on - 10"))
+
+    async with container.database.unit_of_work() as work:
+        supplement = await work.supplements.lock(UUID(created["id"]))
+        second = asyncio.create_task(
+            client.patch(path(created), json={"days_per_week": 3}, headers=alice)
+        )
+        await asyncio.sleep(0.3)
+        assert not second.done()
+        today = SystemClock().today()
+        await work.supplements.update(supplement.edited({"dose_amount": Decimal(5)}, today))
+        await work.commit()
+
+    assert (await second).json() == created | {"dose_amount": 5, "days_per_week": 3}
+    assert await doses(container, created) == [(10, 2, 7), (0, 5, 3)]
+
+
+async def test_the_image_is_public_until_it_is_replaced_or_removed(
+    client: httpx.AsyncClient, anonymous: httpx.AsyncClient, alice: Headers
+) -> None:
+    created = await add(client, alice)
+    urls = []
+    for _ in range(2):
+        response = await client.put(f"{path(created)}/image", content=a_photo(), headers=alice)
+        assert response.status_code == 200
+        urls.append(response.json()["url"])
+
+    assert is_gone(await anonymous.get(urls[0]))
+    image = await anonymous.get(urls[1])
+    assert (image.status_code, image.headers["content-type"]) == (200, "image/webp")
+    assert (await client.get(path(created))).json()["image_url"] == urls[1]
+
+    for _ in range(2):
+        response = await client.delete(f"{path(created)}/image", headers=alice)
+        assert response.status_code == 204
+
+    assert is_gone(await anonymous.get(urls[1]))
+    assert (await client.get(path(created))).json() == created
+
+
+async def test_a_file_that_is_not_an_image_is_refused(
+    client: httpx.AsyncClient, alice: Headers
+) -> None:
+    created = await add(client, alice)
+
+    response = await client.put(f"{path(created)}/image", content=b"text", headers=alice)
+
+    assert (response.status_code, response.json()["code"]) == (422, "invalid_image")
+    assert (await client.get(path(created))).json() == created
+
+
+@pytest.fixture
+async def attempts(
+    client: httpx.AsyncClient, alice: Headers
+) -> AsyncIterator[dict[str, dict[str, Any]]]:
+    """Every request that changes a supplement of Alice, which is unchanged at the end."""
+    created = await add(client, alice)
+    await client.put(f"{path(created)}/image", content=a_photo(), headers=alice)
+    before = (await client.get(path(created))).json()
+    yield {
+        "edit": {"method": "PATCH", "url": path(created), "json": {"name": "Hacked"}},
+        "replace the image": {
+            "method": "PUT",
+            "url": f"{path(created)}/image",
+            "content": a_photo(),
+        },
+        "remove the image": {"method": "DELETE", "url": f"{path(created)}/image"},
+        "delete": {"method": "DELETE", "url": path(created)},
+    }
+    assert (await client.get(path(created))).json() == before
+
+
+async def test_a_visitor_changes_nothing(
+    client: httpx.AsyncClient, attempts: dict[str, dict[str, Any]]
+) -> None:
+    attempts["add"] = {"method": "POST", "url": f"{API}/supplements", "json": MINIMAL}
+    # Too large for an image: the answer comes before the file is read.
+    attempts["replace the image"]["content"] = b"x" * (MAX_FILE_BYTES + 1)
+
+    for name, request in attempts.items():
+        response = await client.request(**request)
+        assert (response.status_code, response.json()["code"]) == (401, "invalid_access_token"), (
+            name
+        )
+
+
+async def test_another_user_changes_nothing(
+    client: httpx.AsyncClient, attempts: dict[str, dict[str, Any]], bob: Headers
+) -> None:
+    for name, request in attempts.items():
+        response = await client.request(**request, headers=bob)
+        assert (response.status_code, response.json()["code"]) == (403, "forbidden"), name
+
+
+async def test_an_admin_can_only_delete(
+    client: httpx.AsyncClient, attempts: dict[str, dict[str, Any]], alice: Headers, admin: Headers
+) -> None:
+    del attempts["delete"]
+    for name, request in attempts.items():
+        response = await client.request(**request, headers=admin)
+        assert response.status_code == 403, name
+
+    created = await add(client, alice)
+    assert (await client.delete(path(created), headers=admin)).status_code == 204
+    assert (await client.get(path(created))).status_code == 404
+
+
+async def test_deleting_a_supplement_deletes_everything_about_it(
+    client: httpx.AsyncClient, anonymous: httpx.AsyncClient, container: Container, alice: Headers
+) -> None:
+    deleted, kept = await add(client, alice), await add(client, alice)
+    images = {}
+    for each in (deleted, kept):
+        response = await client.put(f"{path(each)}/image", content=a_photo(), headers=alice)
+        images[each["id"]] = response.json()["url"]
+    async with container.database.engine.begin() as connection:
+        for table, columns, values in (
+            ("restocks", "purchased_on, quantity", "now(), 60"),
+            ("notifications", "user_id, title, description", "owner_id, 'title', 'text'"),
+        ):
+            await connection.execute(
+                text(
+                    f"INSERT INTO {table} (id, supplement_id, created_at, {columns})"  # noqa: S608
+                    f" SELECT gen_random_uuid(), id, now(), {values} FROM supplements"
+                )
+            )
+
+    assert (await client.delete(path(deleted), headers=alice)).status_code == 204
+
+    assert (await client.get(path(deleted))).status_code == 404
+    assert (await client.delete(path(deleted), headers=alice)).status_code == 404
+    assert is_gone(await anonymous.get(images[deleted["id"]]))
+    assert (await anonymous.get(images[kept["id"]])).status_code == 200
+    async with container.database.engine.connect() as connection:
+        for table in ("doses", "restocks", "notifications"):
+            left = await connection.scalars(
+                text(f"SELECT supplement_id FROM {table}")  # noqa: S608
+            )
+            assert [str(supplement_id) for supplement_id in left] == [kept["id"]], table
+
+
+async def test_a_supplement_that_does_not_exist(client: httpx.AsyncClient, alice: Headers) -> None:
+    missing = f"{API}/supplements/{uuid4()}"
+
+    for response in (
+        await client.get(missing),
+        await client.patch(missing, json={"name": "Zinc"}, headers=alice),
+        await client.delete(missing, headers=alice),
+        await client.put(f"{missing}/image", content=a_photo(), headers=alice),
+        await client.delete(f"{missing}/image", headers=alice),
+    ):
+        assert response.status_code == 404
+        assert response.json() == {"code": "not_found", "message": "Supplement not found"}
+    assert (await client.get(f"{API}/supplements/1")).status_code == 422
+
+
+async def test_nobody_sees_half_of_a_change(
+    client: httpx.AsyncClient, container: Container
+) -> None:
+    alice = await container.auth.authenticate((await register(client))["access_token"])
+    supplements = container.supplements
+    grams = (DoseUnit.GRAM, Decimal(5))
+    capsules = (DoseUnit.CAPSULE, Decimal(2))
+    seen: set[tuple[DoseUnit, Decimal]] = set()
+
+    async def edit_then_delete() -> None:
+        for _ in range(20):
+            for unit, amount in (grams, capsules):
+                await supplements.update(alice, created.id, dose_unit=unit, dose_amount=amount)
+        await supplements.delete(alice, created.id)
+
+    async def read() -> None:
+        while True:
+            try:
+                supplement = await supplements.get(created.id)
+            except NotFoundError:
+                return
+            seen.add((supplement.dose_unit, supplement.dose.amount))
+            seen.update((s.dose_unit, s.dose.amount) for s in await supplements.of_user(alice.id))
+
+    created = await supplements.create(
+        alice,
+        name="Creatine",
+        dose_unit=grams[0],
+        dose_amount=grams[1],
+        intakes_per_day=1,
+        days_per_week=7,
+    )
+    await asyncio.gather(edit_then_delete(), read(), read(), read())
+
+    assert seen == {grams, capsules}
+
+
+async def test_deleting_an_account_deletes_its_program(
+    client: httpx.AsyncClient, anonymous: httpx.AsyncClient, alice: Headers, bob: Headers
+) -> None:
+    deleted, kept = await add(client, alice), await add(client, bob)
+    images = [
+        (await client.put(f"{path(supplement)}/image", content=a_photo(), headers=owner)).json()
+        for supplement, owner in ((deleted, alice), (kept, bob))
+    ]
+
+    assert (await client.delete(f"{API}/users/me", headers=alice)).status_code == 204
+
+    assert (await client.get(path(deleted))).status_code == 404
+    program = await client.get(f"{API}/users/{deleted['owner_id']}/supplements")
+    assert program.status_code == 404
+    assert is_gone(await anonymous.get(images[0]["url"]))
+    # Nothing changes for the others.
+    assert (await client.get(path(kept))).json()["image_url"] == images[1]["url"]
+    assert (await anonymous.get(images[1]["url"])).status_code == 200

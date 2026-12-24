@@ -4,10 +4,13 @@ from datetime import datetime
 from typing import Self
 from uuid import UUID
 
-from src.domain.exceptions import EmailTakenError, UsernameTakenError
+from src.domain.exceptions import EmailTakenError, NotFoundError, UsernameTakenError
+from src.domain.model.page import Page
+from src.domain.model.supplement import Supplement
 from src.domain.model.token import RefreshToken
 from src.domain.model.user import User
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
+from src.domain.ports.supplement_repository import SupplementRepository
 from src.domain.ports.unit_of_work import UnitOfWork
 from src.domain.ports.user_repository import UserRepository
 
@@ -18,6 +21,11 @@ class InMemoryUserRepository(UserRepository):
 
     async def get(self, user_id: UUID) -> User | None:
         return self._users.get(user_id)
+
+    async def lock(self, user_id: UUID) -> User:
+        if user_id not in self._users:
+            raise NotFoundError("User not found")
+        return self._users[user_id]
 
     async def get_by_email(self, email: str) -> User | None:
         return next((user for user in self._users.values() if user.email == email), None)
@@ -32,6 +40,13 @@ class InMemoryUserRepository(UserRepository):
 
     async def update(self, user: User) -> None:
         await self.add(user)
+
+    async def page(self, limit: int, offset: int) -> Page[User]:
+        users = sorted(self._users.values(), key=lambda user: user.username.lower())
+        return Page(users[offset : offset + limit], len(users))
+
+    async def delete(self, user_id: UUID) -> None:
+        self._users.pop(user_id, None)
 
 
 class InMemoryRefreshTokenRepository(RefreshTokenRepository):
@@ -64,20 +79,49 @@ class InMemoryRefreshTokenRepository(RefreshTokenRepository):
             del self._tokens[token_hash]
 
 
+class InMemorySupplementRepository(SupplementRepository):
+    def __init__(self, supplements: dict[UUID, Supplement]) -> None:
+        self._supplements = supplements
+
+    async def get(self, supplement_id: UUID) -> Supplement | None:
+        return self._supplements.get(supplement_id)
+
+    async def lock(self, supplement_id: UUID) -> Supplement:
+        if supplement_id not in self._supplements:
+            raise NotFoundError("Supplement not found")
+        return self._supplements[supplement_id]
+
+    async def of_owner(self, owner_id: UUID) -> list[Supplement]:
+        return [each for each in self._supplements.values() if each.owner_id == owner_id]
+
+    async def add(self, supplement: Supplement) -> None:
+        self._supplements[supplement.id] = supplement
+
+    async def update(self, supplement: Supplement) -> None:
+        self._supplements[supplement.id] = supplement
+
+    async def delete(self, supplement_id: UUID) -> None:
+        self._supplements.pop(supplement_id, None)
+
+
 class InMemoryUnitOfWork(UnitOfWork):
     """Forgets everything that is not committed."""
 
     def __init__(self) -> None:
         self.saved_users: dict[UUID, User] = {}
         self.saved_tokens: dict[str, RefreshToken] = {}
+        self.saved_supplements: dict[UUID, Supplement] = {}
 
     async def __aenter__(self) -> Self:
         self._users, self._tokens = dict(self.saved_users), dict(self.saved_tokens)
+        self._supplements = dict(self.saved_supplements)
         self.users = InMemoryUserRepository(self._users)
         self.refresh_tokens = InMemoryRefreshTokenRepository(self._tokens)
+        self.supplements = InMemorySupplementRepository(self._supplements)
         return self
 
     async def __aexit__(self, *error: object) -> None: ...
 
     async def commit(self) -> None:
         self.saved_users, self.saved_tokens = self._users, self._tokens
+        self.saved_supplements = self._supplements

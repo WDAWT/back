@@ -1,9 +1,12 @@
 import asyncio
+import io
 from collections.abc import Iterator
 from contextlib import contextmanager
 
+import boto3
 import httpx
 from alembic.config import Config
+from PIL import Image
 from pydantic import SecretStr
 from sqlalchemy import NullPool, make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -31,6 +34,31 @@ async def register(client: httpx.AsyncClient, username: str = "Alice") -> dict[s
 
 def bearer(tokens: dict[str, str]) -> dict[str, str]:
     return {"Authorization": f"Bearer {tokens['access_token']}"}
+
+
+def a_photo() -> bytes:
+    file = io.BytesIO()
+    Image.new("RGB", (64, 48), "red").save(file, "JPEG")
+    return file.getvalue()
+
+
+def is_gone(response: httpx.Response) -> bool:
+    """Without the right to list the bucket, S3 may answer 403 when an image does not exist."""
+    return response.status_code in (403, 404)
+
+
+def delete_bucket(settings: Settings) -> None:
+    server = boto3.session.Session().resource(
+        "s3",
+        endpoint_url=str(settings.s3_endpoint_url),
+        region_name=settings.s3_region,
+        aws_access_key_id=settings.s3_access_key_id.get_secret_value(),
+        aws_secret_access_key=settings.s3_secret_access_key.get_secret_value(),
+    )
+    if settings.s3_bucket in [bucket.name for bucket in server.buckets.all()]:
+        for image in server.Bucket(settings.s3_bucket).objects.all():
+            image.delete()
+        server.Bucket(settings.s3_bucket).delete()
 
 
 def with_database(settings: Settings, url: str) -> Settings:

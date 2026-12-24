@@ -1,0 +1,126 @@
+"""The program of each user: what they take, open to everyone and edited by its owner."""
+
+from collections.abc import Callable
+from dataclasses import replace
+from decimal import Decimal
+from functools import partial
+from typing import Unpack
+from uuid import UUID, uuid4
+
+from src.domain.exceptions import ForbiddenError, NotFoundError
+from src.domain.model.image import ImageSlot, supplement_prefix
+from src.domain.model.supplement import Dose, DoseUnit, Supplement, SupplementChanges
+from src.domain.model.user import Role, User
+from src.domain.ports.clock import Clock
+from src.domain.ports.unit_of_work import UnitOfWork
+from src.domain.services.images import ImageService
+
+
+class SupplementService:
+    def __init__(
+        self, unit_of_work: Callable[[], UnitOfWork], images: ImageService, clock: Clock
+    ) -> None:
+        self._unit_of_work = unit_of_work
+        self._images = images
+        self._clock = clock
+
+    async def of_user(self, user_id: UUID) -> list[Supplement]:
+        async with self._unit_of_work() as work:
+            if await work.users.get(user_id) is None:
+                raise NotFoundError("User not found")
+            return await work.supplements.of_owner(user_id)
+
+    async def get(self, supplement_id: UUID) -> Supplement:
+        async with self._unit_of_work() as work:
+            supplement = await work.supplements.get(supplement_id)
+        if supplement is None:
+            raise NotFoundError("Supplement not found")
+        return supplement
+
+    async def create(
+        self,
+        owner: User,
+        *,
+        name: str,
+        dose_amount: Decimal,
+        dose_unit: DoseUnit,
+        intakes_per_day: int,
+        days_per_week: int,
+        description: str | None = None,
+        purchase_url: str | None = None,
+        affiliate_code: str | None = None,
+        strength: str | None = None,
+        timing: str | None = None,
+    ) -> Supplement:
+        now = self._clock.now()
+        supplement = Supplement(
+            id=uuid4(),
+            owner_id=owner.id,
+            name=name,
+            description=description,
+            purchase_url=purchase_url,
+            affiliate_code=affiliate_code,
+            strength=strength,
+            dose_unit=dose_unit,
+            doses=(Dose(self._clock.today(), dose_amount, intakes_per_day, days_per_week),),
+            timing=timing,
+            created_at=now,
+            updated_at=now,
+        ).cleaned()
+        async with self._unit_of_work() as work:
+            # Stops here if the account has been deleted since the request started.
+            await work.users.lock(owner.id)
+            await work.supplements.add(supplement)
+            await work.commit()
+        return supplement
+
+    async def update(
+        self, user: User, supplement_id: UUID, **changes: Unpack[SupplementChanges]
+    ) -> Supplement:
+        async with self._unit_of_work() as work:
+            supplement = await work.supplements.lock(supplement_id)
+            _check_owner(supplement, user)
+            updated = replace(
+                supplement.edited(changes, self._clock.today()), updated_at=self._clock.now()
+            )
+            await work.supplements.update(updated)
+            await work.commit()
+        return updated
+
+    async def delete(self, user: User, supplement_id: UUID) -> None:
+        async with self._unit_of_work() as work:
+            supplement = await work.supplements.lock(supplement_id)
+            if Role.ADMIN not in user.roles:
+                _check_owner(supplement, user)
+            await work.supplements.delete(supplement_id)
+            await self._images.delete_all(supplement_prefix(supplement.owner_id, supplement_id))
+            await work.commit()
+
+    async def replace_image(self, user: User, supplement_id: UUID, content: bytes) -> str:
+        """Returns the key of the new image."""
+        # Refused now rather than after converting and sending the image.
+        _check_owner(await self.get(supplement_id), user)
+        return await self._images.replace(
+            ImageSlot.supplement(user.id, supplement_id),
+            content,
+            partial(self._save_image, user, supplement_id),
+        )
+
+    async def delete_image(self, user: User, supplement_id: UUID) -> None:
+        await self._images.discard(await self._save_image(user, supplement_id, None))
+
+    async def _save_image(self, user: User, supplement_id: UUID, key: str | None) -> str | None:
+        """Returns the key it replaces."""
+        async with self._unit_of_work() as work:
+            supplement = await work.supplements.lock(supplement_id)
+            _check_owner(supplement, user)
+            await work.supplements.update(
+                replace(supplement, image_key=key, updated_at=self._clock.now())
+            )
+            await work.commit()
+        return supplement.image_key
+
+
+def _check_owner(supplement: Supplement, user: User) -> None:
+    if supplement.owner_id != user.id:
+        raise ForbiddenError("This supplement belongs to someone else.")

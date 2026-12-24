@@ -1,5 +1,6 @@
 """One transaction per use case."""
 
+import asyncio
 import traceback
 from collections.abc import Callable
 from dataclasses import replace
@@ -10,7 +11,8 @@ import pytest
 
 from src.adapters.sqlalchemy.user_repository import SqlAlchemyUserRepository
 from src.container import Container
-from src.domain.exceptions import EmailTakenError
+from src.domain.exceptions import EmailTakenError, NotFoundError
+from src.domain.model.token import RefreshToken
 from src.domain.model.user import Role, User
 from src.domain.ports.unit_of_work import UnitOfWork
 
@@ -120,9 +122,57 @@ async def test_update_and_delete(start: Start) -> None:
     )
     async with start() as work:
         assert isinstance(work.users, SqlAlchemyUserRepository)
+        assert await work.users.lock(ALICE.id) == ALICE
         await work.users.update(everything)
         await work.users.delete(BOB.id)
         await work.users.delete(uuid4())
         await work.commit()
 
     assert await saved(start, ALICE, BOB) == [everything, None]
+
+
+async def test_each_simultaneous_change_sees_the_previous_one(start: Start) -> None:
+    async with start() as work:
+        await work.users.add(ALICE)
+        await work.commit()
+
+    async def change_avatar(key: str) -> str | None:
+        async with start() as work:
+            user = await work.users.lock(ALICE.id)
+            await work.users.update(replace(user, avatar_key=key))
+            await work.commit()
+        return user.avatar_key
+
+    keys = [f"{number}.webp" for number in range(5)]
+    replaced = await asyncio.gather(*(change_avatar(key) for key in keys))
+
+    [alice] = await saved(start, ALICE)
+    assert alice is not None
+    # Otherwise, the image of a forgotten key would stay in the storage forever.
+    assert {*replaced, alice.avatar_key} == {None, *keys}
+
+
+async def test_a_locked_user_can_still_open_a_session(start: Start) -> None:
+    async with start() as work:
+        await work.users.add(ALICE)
+        await work.commit()
+        await work.users.lock(ALICE.id)
+
+        async with asyncio.timeout(2), start() as other:
+            now = datetime.now(UTC)
+            await other.refresh_tokens.add(
+                RefreshToken(
+                    id=uuid4(),
+                    user_id=ALICE.id,
+                    token_hash="hash",
+                    created_at=now,
+                    expires_at=now,
+                )
+            )
+            await other.commit()
+
+
+async def test_a_missing_user_cannot_be_locked(start: Start) -> None:
+    async with start() as work:
+        with pytest.raises(NotFoundError, match="User not found"):
+            await work.users.lock(ALICE.id)

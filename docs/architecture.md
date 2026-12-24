@@ -40,7 +40,9 @@ async with self._unit_of_work() as work:
 
 Leaving the block without `commit`, because of an error or an oversight, saves nothing.
 
-The repositories are attributes of the unit of work and share its transaction. They inherit from `SqlAlchemyRepository`, which provides `get`, `add`, `update` and `delete`, and only describe how an entity becomes a row and back. `conflicts` gives the business error to raise when a unique constraint is broken. Use cases do not check before writing: two simultaneous requests would both find the e-mail address free.
+To change something, a use case first reads it with `lock`. A simultaneous change waits for the end of this transaction, then starts from its result, so neither overwrites the other. `lock` raises `NotFoundError` if the row does not exist, or not any more.
+
+The repositories are attributes of the unit of work and share its transaction. They inherit from `SqlAlchemyRepository`, which provides `get`, `lock`, `add`, `update` and `delete`, and only describe how an entity becomes a row and back. `conflicts` gives the business error to raise when a unique constraint is broken. Use cases do not check before writing: two simultaneous requests would both find the e-mail address free.
 
 ## Changing the schema
 
@@ -75,6 +77,18 @@ A more precise error inherits from one of these and only changes its `code`. Eve
 
 Validation messages name the field but never repeat the value, which can be a password. Unexpected errors return a generic message, and the details stay in the logs.
 
+## Editing with `PATCH`
+
+A `PATCH` only changes the fields it contains. In its schema, `MISSING` stands for a field that was not sent, and a field accepts `null` only if it can be cleared:
+
+```python
+class UpdateSupplementRequest(RequestBody):
+    name: str | MISSING = MISSING
+    timing: str | MISSING | None = MISSING
+```
+
+`model_dump()` leaves out the missing fields. The use case receives the others as keyword arguments, described by a `TypedDict` of the domain.
+
 ## Accounts and permissions
 
 Logging in gives two tokens:
@@ -100,18 +114,36 @@ async def admins_only(admin: Admin, services: Services) -> ...: ...
 
 No route creates an admin: only the command `create-admin` does.
 
+## Profiles
+
+Two schemas describe a user: `PublicProfile` for everyone, and `MyProfile` for its owner only, with the e-mail address, the roles and the preferences. Neither inherits from the other, so a private field added later cannot reach the public one. A test checks the exact content of both.
+
+The user that `CurrentUser` gives to a route was read before the use case started. It only tells who is calling: a use case that changes it reads it again with `lock`.
+
+A list that can grow long is sent in pages: the route takes `limit` and `offset`, and answers with `items` and `total`. Sort it by something unique, otherwise two pages could show the same row.
+
+## Supplements
+
+A supplement is read and written together with its doses, from the oldest to the current one. `Supplement.edited` applies a change and decides what becomes of the previous doses, as [Database](database.md#doses) describes. `Supplement.cleaned` checks every rule before saving, so nothing is checked again when reading.
+
+Everyone can read a supplement. `SupplementResponse` holds what they see, and a test checks the exact list of its fields. The restocks, the stock and the reminders never go there.
+
+`Clock.today` gives the date in France, on which a new dose starts. The other dates and times are in UTC.
+
 ## Images
 
 Users and supplements each have a slot that holds one image (`ImageSlot`). `ImageService.replace` is the only way to fill it:
 
 1. The file is checked and converted by Pillow: JPEG, PNG or WebP according to its content, 5 MB and 25 megapixels at most (14 for WebP). The result is a WebP, turned the right way up, in sRGB, shrunk to the size of the slot and without metadata such as the position of a photo.
 2. It is uploaded under a new key, such as `users/{user_id}/avatar/{uuid}.webp`.
-3. The use case saves the key in the database.
+3. The use case saves the key in the database, and returns the one it replaces.
 4. The old image is deleted. If step 3 fails, the new one is deleted instead.
 
-The database stores the key, and `ImageStorage.public_url` builds the address. Images are public, but the bucket cannot be listed. A key never changes content, so browsers keep the images for a year.
+Deleting a user or a supplement deletes its images just before saving. If the storage does not answer, nothing is deleted and the user can try again.
 
-A route receives an image as the raw body of the request, with the helper of `src/entrypoints/api/uploads.py`. Reading stops at 5 MB, and nothing is written to disk.
+The database stores the key, and `ImageService.url` builds the address. Images are public, but the bucket cannot be listed. A key never changes content, so browsers keep the images for a year.
+
+A route receives an image as the raw body of the request, with the helper of `src/entrypoints/api/uploads.py`, and answers with its new address. Reading stops at 5 MB, and nothing is written to disk.
 
 The storage adapter only uses standard S3 calls, so changing server only takes other environment variables.
 

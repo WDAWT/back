@@ -7,7 +7,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.adapters.sqlalchemy.models import Base
-from src.domain.exceptions import ConflictError
+from src.domain.exceptions import ConflictError, NotFoundError
 
 
 class SqlAlchemyRepository[Entity, Row: Base](ABC):
@@ -17,6 +17,8 @@ class SqlAlchemyRepository[Entity, Row: Base](ABC):
     """
 
     row_type: type[Row]
+    # What the user reads when `lock` finds nothing.
+    not_found: ClassVar[str]
     # The business error to raise when a unique constraint is broken. Only the database can tell:
     # two simultaneous requests would both pass a check made before writing.
     conflicts: ClassVar[Mapping[str, Callable[[], ConflictError]]] = {}
@@ -34,12 +36,20 @@ class SqlAlchemyRepository[Entity, Row: Base](ABC):
         row = await self._session.get(self.row_type, entity_id)
         return None if row is None else self._to_entity(row)
 
+    async def lock(self, entity_id: UUID) -> Entity:
+        # FOR NO KEY UPDATE, the lock of an ordinary update: rows that refer to this one can still
+        # be added.
+        row = await self._session.get(self.row_type, entity_id, with_for_update={"key_share": True})
+        if row is None:
+            raise NotFoundError(self.not_found)
+        return self._to_entity(row)
+
     async def add(self, entity: Entity) -> None:
         self._session.add(self._to_row(entity))
         await self._write()
 
     async def update(self, entity: Entity) -> None:
-        # Only writes the columns that changed since `get`.
+        # Only writes the columns that changed since `lock`.
         await self._session.merge(self._to_row(entity))
         await self._write()
 

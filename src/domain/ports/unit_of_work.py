@@ -2,6 +2,7 @@ from abc import ABC, abstractmethod
 from typing import Self
 
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
+from src.domain.ports.supplement_repository import SupplementRepository
 from src.domain.ports.user_repository import UserRepository
 
 
@@ -18,6 +19,7 @@ class UnitOfWork(ABC):
 
     users: UserRepository
     refresh_tokens: RefreshTokenRepository
+    supplements: SupplementRepository
 
     @abstractmethod
     async def __aenter__(self) -> Self: ...
