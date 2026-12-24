@@ -53,7 +53,7 @@ class ConfigurationError(SystemExit):
     """Stops the process with a readable message instead of a stack trace."""
 
 
-def load_settings(env_file: str | None = ".env") -> Settings:
+def load_settings(env_file: str | tuple[str, ...] | None = ".env") -> Settings:
     try:
         return Settings(_env_file=env_file)
     except ValidationError as error:

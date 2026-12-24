@@ -1,0 +1,27 @@
+# Separate from ci.yml, so that fixing a title takes seconds and does not run every test again.
+name: Pull request title
+
+on:
+  pull_request:
+    branches: [develop, main]
+    types: [opened, edited, reopened, synchronize]
+
+permissions: {}
+
+jobs:
+  title:
+    name: Pull request title
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check that the title follows Conventional Commits
+        shell: bash
+        env:
+          # Never write the title inside the script: it could run commands.
+          TITLE: ${{ github.event.pull_request.title }}
+        run: |
+          pattern='^(feat|fix|docs|refactor|perf|test|build|ci|chore|style|revert)(\([a-z0-9._/-]+\))?!?: [^ ].*$'
+          if [[ ! $TITLE =~ $pattern ]]; then
+            echo "::error::The title must look like \"feat: add supplements\" or \"fix(auth): refuse expired tokens\"."
+            exit 1
+          fi

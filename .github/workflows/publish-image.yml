@@ -1,0 +1,99 @@
+# Called by publish-dev.yml and release.yml: builds the image on both architectures
+# and publishes them under the same tags.
+name: Publish image
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version returned by /health/live
+        type: string
+        required: true
+      tags:
+        description: Tags to publish, separated by spaces
+        type: string
+        required: true
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  IMAGE: ghcr.io/wdawt/back
+
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    outputs:
+      amd64: ${{ steps.push.outputs.amd64 }}
+      arm64: ${{ steps.push.outputs.arm64 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Start rootless BuildKit
+        run: .github/tools/start-buildkit.sh
+      - name: Log in to the registry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+      - name: Build and push, without a tag yet
+        id: push
+        env:
+          ARCH: ${{ matrix.arch }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          # Provenance would add an "unknown/unknown" platform to the manifest.
+          docker buildx build . \
+            --build-arg "APP_VERSION=$VERSION" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --provenance=false \
+            --output "type=image,name=$IMAGE,push=true,push-by-digest=true,name-canonical=true" \
+            --metadata-file metadata.json
+          echo "$ARCH=$(jq --raw-output '."containerimage.digest"' metadata.json)" >>"$GITHUB_OUTPUT"
+
+  manifest:
+    name: Manifest
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - name: Log in to the registry
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<<"$GITHUB_TOKEN"
+      - name: Publish both architectures under the same tags
+        env:
+          AMD64: ${{ needs.build.outputs.amd64 }}
+          ARM64: ${{ needs.build.outputs.arm64 }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          read -ra tags <<<"$TAGS"
+          docker buildx imagetools create "${tags[@]/#/--tag=$IMAGE:}" "$IMAGE@$AMD64" "$IMAGE@$ARM64"
+          {
+            echo "### Published image"
+            echo
+            printf -- "- \`$IMAGE:%s\`\n" "${tags[@]}"
+            echo
+            echo "| Platform | Digest |"
+            echo "|---|---|"
+            docker buildx imagetools inspect --raw "$IMAGE:${tags[0]}" |
+              jq --raw-output '.manifests[] | "| `\(.platform.os)/\(.platform.architecture)` | `\(.digest)` |"'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
