@@ -22,6 +22,8 @@ The backend follows a hexagonal architecture: business rules know nothing about 
 
 `lint-imports` checks that the domain imports no other layer and no framework, and that adapters do not import entrypoints. The contracts are in `pyproject.toml`; add any new framework to the forbidden list.
 
+The tables and the run-out calculation are described in [Database](database.md).
+
 ## Starting up
 
 `src/main.py` loads the settings, builds the container and passes it to `create_app`. Nothing else reads the environment. Tests call `create_app` with their own container.

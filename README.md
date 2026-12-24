@@ -52,6 +52,7 @@ Every variable is described in [`.env.example`](.env.example) and validated at s
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Database](docs/database.md): tables, constraints and run-out date
 - [Deployment](docs/deployment.md): everything needed to write the manifests
 - [GitHub settings](docs/github-settings.md) the delivery relies on
 - [Working rules](CLAUDE.md), for contributors and coding agents
