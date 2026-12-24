@@ -1,6 +1,9 @@
 from abc import ABC, abstractmethod
 from typing import Self
 
+from src.domain.ports.refresh_token_repository import RefreshTokenRepository
+from src.domain.ports.user_repository import UserRepository
+
 
 class UnitOfWork(ABC):
     """The transaction of a use case: everything it writes is saved together, or not at all.
@@ -12,6 +15,9 @@ class UnitOfWork(ABC):
     Leaving the block without `commit`, because of an error or an oversight, saves nothing.
     The repositories are attributes of the unit of work, so they all share its transaction.
     """
+
+    users: UserRepository
+    refresh_tokens: RefreshTokenRepository
 
     @abstractmethod
     async def __aenter__(self) -> Self: ...

@@ -18,6 +18,14 @@ This builds the API from the branch you are on, starts it with PostgreSQL and th
 - Health: <http://localhost:8000/health/live> and <http://localhost:8000/health/ready>
 - Storage console: <http://localhost:9001/rustfs/console/>, with the `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` of `.env.example`
 
+To try the routes that require an account, create one with `POST /api/v1/auth/register`. Then click **Authorize** at the top of the page, and enter the same e-mail address and password. The access lasts 15 minutes.
+
+To create an admin, leave `docker compose up` running and type this in another terminal:
+
+```bash
+docker compose exec api python -m src.entrypoints.cli create-admin --email admin@example.com --username Admin
+```
+
 After switching to another branch, stop with Ctrl+C and run the same command again: the API is rebuilt every time. `docker compose down` removes the containers and keeps the data. Add `-v` to delete the data too.
 
 If `migrate` stops with `Can't locate revision`, the database comes from a branch with a newer schema: delete the data and start again.

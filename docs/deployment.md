@@ -47,7 +47,7 @@ readinessProbe:
   timeoutSeconds: 3 # the API waits 2 seconds for the database
 ```
 
-The API uses about 100 MB of memory, and up to 360 MB for a moment when it converts the largest images it accepts. It converts them one at a time.
+The API uses about 100 MB of memory. For a moment, it uses up to 360 MB when it converts the largest images it accepts, one at a time, and 64 MB more for each password it checks.
 
 Users send images of up to 5 MB, so the ingress must accept requests of that size. Ingress-nginx stops at 1 MB by default: set `nginx.ingress.kubernetes.io/proxy-body-size: 6m`.
 
@@ -133,6 +133,16 @@ spec:
 This job starts before anything else in its Application. PostgreSQL and the Secret it reads must therefore exist already, for example in another Application.
 
 To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
+
+## First admin
+
+No route creates an admin. This command does, and asks for the password. Run it once in the pod of the API, where `wdawt-api` stands for the name of the Deployment:
+
+```bash
+kubectl exec -it deploy/wdawt-api -- python -m src.entrypoints.cli create-admin --email you@example.com --username You
+```
+
+It creates a new account, so the address must not have one yet.
 
 ## Argo CD Image Updater
 

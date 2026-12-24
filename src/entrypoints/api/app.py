@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src.container import Container
 from src.entrypoints.api.errors import ErrorResponse, register_error_handlers
-from src.entrypoints.api.routers import health
+from src.entrypoints.api.routers import auth, health, users
 
 API_PREFIX = "/api/v1"
 
@@ -24,6 +24,8 @@ def create_app(container: Container) -> FastAPI:
         description="What Drugs Are We Taking: share and track the food supplements you take.",
         version=settings.app_version,
         lifespan=lifespan,
+        # Stays logged in when the page is reloaded.
+        swagger_ui_parameters={"persistAuthorization": True},
     )
     app.state.container = container
 
@@ -36,7 +38,8 @@ def create_app(container: Container) -> FastAPI:
     register_error_handlers(app)
 
     app.include_router(health.router)
-    # Business routers are added here, lot by lot.
     api = APIRouter(prefix=API_PREFIX, responses={422: {"model": ErrorResponse}})
+    api.include_router(auth.router)
+    api.include_router(users.router)
     app.include_router(api)
     return app

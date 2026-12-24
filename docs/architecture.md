@@ -40,7 +40,7 @@ async with self._unit_of_work() as work:
 
 Leaving the block without `commit`, because of an error or an oversight, saves nothing.
 
-The repositories are attributes of the unit of work and share its transaction. They inherit from `SqlAlchemyRepository`, which provides `get`, `add`, `update` and `delete`, and only describe how an entity becomes a row and back. `conflicts` gives the business error to raise when a unique constraint is broken: two simultaneous requests can both check that an e-mail address is free.
+The repositories are attributes of the unit of work and share its transaction. They inherit from `SqlAlchemyRepository`, which provides `get`, `add`, `update` and `delete`, and only describe how an entity becomes a row and back. `conflicts` gives the business error to raise when a unique constraint is broken. Use cases do not check before writing: two simultaneous requests would both find the e-mail address free.
 
 ## Changing the schema
 
@@ -74,6 +74,31 @@ A more precise error inherits from one of these and only changes its `code`. Eve
 ```
 
 Validation messages name the field but never repeat the value, which can be a password. Unexpected errors return a generic message, and the details stay in the logs.
+
+## Accounts and permissions
+
+Logging in gives two tokens:
+
+- The **access token** goes with each request and lasts 15 minutes. It is a JWT that only names the user. Each request reads the user again, so removing a role takes effect immediately.
+- The **refresh token** is exchanged for two new tokens, once, within 30 days. It is random, and the database only stores its hash.
+
+Logging out ends one session. Changing the password ends them all, and gives new tokens to the device that made the change. The access tokens already issued still work until they expire.
+
+A refresh token that was already used is refused, but the other sessions stay open. Two tabs can send the same token at the same time, and this must not log the user out everywhere. The front end should renew the tokens once and share them between its tabs.
+
+A failed login gives the same answer in the same time, whether the address has an account or not. Registering does say that an address is taken: hiding it would require sending e-mails.
+
+A route says who can call it with the type of its parameters:
+
+```python
+async def anyone(services: Services) -> ...: ...
+async def logged_in(user: CurrentUser, services: Services) -> ...: ...
+async def admins_only(admin: Admin, services: Services) -> ...: ...
+```
+
+`CurrentUser` answers 401 without a valid token, and `Admin` 403 without the role. The rules that depend on the data, such as "only the owner can edit it", belong to the use cases.
+
+No route creates an admin: only the command `create-admin` does.
 
 ## Images
 

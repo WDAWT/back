@@ -1,0 +1,83 @@
+"""A database in memory, with the same promises as the real one."""
+
+from datetime import datetime
+from typing import Self
+from uuid import UUID
+
+from src.domain.exceptions import EmailTakenError, UsernameTakenError
+from src.domain.model.token import RefreshToken
+from src.domain.model.user import User
+from src.domain.ports.refresh_token_repository import RefreshTokenRepository
+from src.domain.ports.unit_of_work import UnitOfWork
+from src.domain.ports.user_repository import UserRepository
+
+
+class InMemoryUserRepository(UserRepository):
+    def __init__(self, users: dict[UUID, User]) -> None:
+        self._users = users
+
+    async def get(self, user_id: UUID) -> User | None:
+        return self._users.get(user_id)
+
+    async def get_by_email(self, email: str) -> User | None:
+        return next((user for user in self._users.values() if user.email == email), None)
+
+    async def add(self, user: User) -> None:
+        for other in self._users.values():
+            if other.id != user.id and other.email == user.email:
+                raise EmailTakenError
+            if other.id != user.id and other.username.lower() == user.username.lower():
+                raise UsernameTakenError
+        self._users[user.id] = user
+
+    async def update(self, user: User) -> None:
+        await self.add(user)
+
+
+class InMemoryRefreshTokenRepository(RefreshTokenRepository):
+    """Forgets the revoked tokens, which cannot be used any more."""
+
+    def __init__(self, tokens: dict[str, RefreshToken]) -> None:
+        self._tokens = tokens
+
+    async def add(self, token: RefreshToken) -> None:
+        self._tokens[token.token_hash] = token
+
+    async def revoke(self, token_hash: str, now: datetime) -> UUID | None:
+        token = self._tokens.pop(token_hash, None)
+        return token.user_id if token is not None and token.expires_at > now else None
+
+    async def revoke_all(self, user_id: UUID, now: datetime) -> None:
+        self._delete({t.token_hash for t in self._tokens.values() if t.user_id == user_id})
+
+    async def delete_expired(self, user_id: UUID, now: datetime) -> None:
+        self._delete(
+            {
+                token.token_hash
+                for token in self._tokens.values()
+                if token.user_id == user_id and token.expires_at <= now
+            }
+        )
+
+    def _delete(self, hashes: set[str]) -> None:
+        for token_hash in hashes:
+            del self._tokens[token_hash]
+
+
+class InMemoryUnitOfWork(UnitOfWork):
+    """Forgets everything that is not committed."""
+
+    def __init__(self) -> None:
+        self.saved_users: dict[UUID, User] = {}
+        self.saved_tokens: dict[str, RefreshToken] = {}
+
+    async def __aenter__(self) -> Self:
+        self._users, self._tokens = dict(self.saved_users), dict(self.saved_tokens)
+        self.users = InMemoryUserRepository(self._users)
+        self.refresh_tokens = InMemoryRefreshTokenRepository(self._tokens)
+        return self
+
+    async def __aexit__(self, *error: object) -> None: ...
+
+    async def commit(self) -> None:
+        self.saved_users, self.saved_tokens = self._users, self._tokens

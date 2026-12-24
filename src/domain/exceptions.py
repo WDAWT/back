@@ -17,6 +17,24 @@ class InvalidInputError(DomainError):
     code = "invalid_input"
 
 
+class InvalidEmailError(InvalidInputError):
+    code = "invalid_email"
+
+
+class InvalidUsernameError(InvalidInputError):
+    code = "invalid_username"
+
+
+class InvalidPasswordError(InvalidInputError):
+    code = "invalid_password"
+
+
+class WrongPasswordError(InvalidInputError):
+    """The current password, asked again to change it. Not a 401: the user is still logged in."""
+
+    code = "wrong_password"
+
+
 class InvalidImageError(InvalidInputError):
     code = "invalid_image"
 
@@ -29,6 +47,23 @@ class AuthenticationError(DomainError):
     code = "authentication_failed"
 
 
+class WrongCredentialsError(AuthenticationError):
+    """Never says which of the two is wrong, so as not to reveal who has an account."""
+
+    code = "wrong_credentials"
+
+    def __init__(self) -> None:
+        super().__init__("The e-mail address or the password is wrong.")
+
+
+class InvalidAccessTokenError(AuthenticationError):
+    code = "invalid_access_token"
+
+
+class InvalidRefreshTokenError(AuthenticationError):
+    code = "invalid_refresh_token"
+
+
 class ForbiddenError(DomainError):
     code = "forbidden"
 
@@ -39,3 +74,17 @@ class NotFoundError(DomainError):
 
 class ConflictError(DomainError):
     code = "conflict"
+
+
+class EmailTakenError(ConflictError):
+    code = "email_taken"
+
+    def __init__(self) -> None:
+        super().__init__("This e-mail address is already used.")
+
+
+class UsernameTakenError(ConflictError):
+    code = "username_taken"
+
+    def __init__(self) -> None:
+        super().__init__("This username is already used.")

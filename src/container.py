@@ -4,9 +4,13 @@ from dataclasses import dataclass
 
 from src.adapters.pillow.image_converter import PillowImageConverter
 from src.adapters.s3.image_storage import S3ImageStorage
+from src.adapters.security.password_hasher import Argon2PasswordHasher
+from src.adapters.security.token_provider import JwtTokenProvider
 from src.adapters.sqlalchemy.database import Database
+from src.adapters.system_clock import SystemClock
 from src.config import Settings
 from src.domain.ports.image_storage import ImageStorage
+from src.domain.services.auth import AuthService
 from src.domain.services.images import ImageService
 
 
@@ -14,16 +18,24 @@ from src.domain.services.images import ImageService
 class Container:
     settings: Settings
     database: Database
+    auth: AuthService
     image_storage: ImageStorage
     images: ImageService
 
 
 def build_container(settings: Settings) -> Container:
     """Opens no connection: the API starts even when its services are not ready."""
+    database = Database(settings.database_url.get_secret_value())
     image_storage = build_image_storage(settings)
     return Container(
         settings=settings,
-        database=Database(settings.database_url.get_secret_value()),
+        database=database,
+        auth=AuthService(
+            unit_of_work=database.unit_of_work,
+            passwords=Argon2PasswordHasher(),
+            tokens=JwtTokenProvider(settings.jwt_secret.get_secret_value()),
+            clock=SystemClock(),
+        ),
         image_storage=image_storage,
         images=ImageService(image_storage, PillowImageConverter()),
     )

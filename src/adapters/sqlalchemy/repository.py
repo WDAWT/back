@@ -17,8 +17,8 @@ class SqlAlchemyRepository[Entity, Row: Base](ABC):
     """
 
     row_type: type[Row]
-    # The business error to raise when a unique constraint is broken. The use cases check first,
-    # but two simultaneous requests can both pass the check.
+    # The business error to raise when a unique constraint is broken. Only the database can tell:
+    # two simultaneous requests would both pass a check made before writing.
     conflicts: ClassVar[Mapping[str, Callable[[], ConflictError]]] = {}
 
     def __init__(self, session: AsyncSession) -> None:
