@@ -1,38 +1,29 @@
 version: 2
 
+# Every entry waits a week before proposing a new version, because a hijacked release is usually
+# found within days. Security updates do not wait.
 updates:
   - package-ecosystem: github-actions
     directory: /
-    schedule: &schedule
-      interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: Europe/Paris
-    # Waits a week before proposing a new version: a hijacked release is usually found within days.
-    # Security updates do not wait.
-    cooldown: &cooldown
-      default-days: 7
-    commit-message: &commit-message
-      prefix: chore
-      include: scope
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: chore, include: scope }
     groups:
-      actions:
-        patterns: ["*"]
+      actions: { patterns: ["*"] }
 
   - package-ecosystem: uv
     directory: /
-    schedule: *schedule
-    cooldown: *cooldown
-    commit-message: *commit-message
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: chore, include: scope }
     groups:
-      python:
-        update-types: [minor, patch]
+      python: { update-types: [minor, patch] }
 
   - package-ecosystem: docker
     directory: /
-    schedule: *schedule
-    cooldown: *cooldown
-    commit-message: *commit-message
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: chore, include: scope }
     ignore:
       # The Python version changes by hand, together with pyproject.toml and .python-version.
       - dependency-name: python
@@ -40,9 +31,9 @@ updates:
 
   - package-ecosystem: docker-compose
     directories: [/, /.github/tools]
-    schedule: *schedule
-    cooldown: *cooldown
-    commit-message: *commit-message
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    commit-message: { prefix: chore, include: scope }
     ignore:
       # A new major version of PostgreSQL needs a data migration.
       - dependency-name: postgres
