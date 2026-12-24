@@ -31,6 +31,11 @@ securityContext:
     drop: [ALL]
   seccompProfile:
     type: RuntimeDefault
+resources:
+  requests:
+    memory: 128Mi
+  limits:
+    memory: 512Mi
 livenessProbe:
   httpGet:
     path: /health/live
@@ -40,6 +45,8 @@ readinessProbe:
     path: /health/ready
     port: 8000
 ```
+
+The API uses about 80 MB of memory, and up to 350 MB for a moment when it converts the largest images it accepts. It converts them one at a time.
 
 `/health/live` only says that the process answers. From lot 4, `/health/ready` returns 503 while the database is unreachable or its schema is older than the code: the pod then receives no traffic, but is not restarted.
 
@@ -55,7 +62,7 @@ The API checks them when it starts. If one is missing or invalid, it stops and n
 | `DATABASE_URL` | yes | `postgresql+asyncpg://user:password@host:5432/database`. Percent-encode the special characters of the password. |
 | `JWT_SECRET` | yes | At least 32 characters: `openssl rand -hex 32`. Use a different one for `dev` and `prod`. |
 | `S3_ENDPOINT_URL` | | Address the API uses to reach the storage |
-| `S3_PUBLIC_URL` | | Address browsers use to load the images |
+| `S3_PUBLIC_URL` | | Address browsers use to load the images. The API adds `/<bucket>/<key>`. |
 | `S3_REGION` | | `us-east-1` by default |
 | `S3_BUCKET` | | Name of the bucket |
 | `S3_ACCESS_KEY_ID` | yes | |
@@ -63,6 +70,32 @@ The API checks them when it starts. If one is missing or invalid, it stops and n
 | `FORWARDED_ALLOW_IPS` | | `*` if the API can only be reached through the ingress. It then trusts the `X-Forwarded-*` headers, which hold the client's address and `https`. |
 
 The image already contains its version: do not set `APP_VERSION`.
+
+## Bucket
+
+The images live in one bucket, where everyone can read an object and nobody can list them. This command creates the bucket if it is missing and sets its policy. It needs the same image and variables as the API, and is safe to run before each deployment, in the job of the migrations for example:
+
+```bash
+python -m src.entrypoints.cli create-bucket
+```
+
+If the credentials of the API are not allowed to do that, create the bucket yourself with this policy, where `wdawt` is the value of `S3_BUCKET`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::wdawt/*"]
+    }
+  ]
+}
+```
+
+The API then needs `s3:PutObject` and `s3:DeleteObject` on `wdawt/*`, and `s3:ListBucket` on `wdawt`.
 
 ## Migrations
 

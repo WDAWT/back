@@ -28,6 +28,7 @@ You also need [uv](https://docs.astral.sh/uv/). Keep the services in Docker and 
 cp .env.example .env
 docker compose up -d --wait postgres storage
 uv sync
+uv run python -m src.entrypoints.cli create-bucket # once
 uv run uvicorn src.main:app --reload
 ```
 
