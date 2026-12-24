@@ -2,6 +2,7 @@ import asyncio
 import io
 from collections.abc import Iterator
 from contextlib import contextmanager
+from typing import Any
 
 import boto3
 import httpx
@@ -15,7 +16,11 @@ from src.config import Settings
 from src.container import Container
 from src.entrypoints.api.app import create_app
 
+type Headers = dict[str, str]
+
 PASSWORD = "a long password"
+# What a supplement cannot do without. It makes four capsules a day.
+MAGNESIUM = {"name": "Magnesium", "dose_amount": 2, "dose_unit": "capsule", "intakes_per_day": 2}
 
 
 def api_client(container: Container) -> httpx.AsyncClient:
@@ -32,8 +37,17 @@ async def register(client: httpx.AsyncClient, username: str = "Alice") -> dict[s
     return tokens
 
 
-def bearer(tokens: dict[str, str]) -> dict[str, str]:
+def bearer(tokens: dict[str, str]) -> Headers:
     return {"Authorization": f"Bearer {tokens['access_token']}"}
+
+
+async def add_supplement(
+    client: httpx.AsyncClient, owner: Headers, **fields: object
+) -> dict[str, Any]:
+    response = await client.post("/api/v1/supplements", json=MAGNESIUM | fields, headers=owner)
+    assert response.status_code == 201, response.text
+    supplement: dict[str, Any] = response.json()
+    return supplement
 
 
 def a_photo() -> bytes:

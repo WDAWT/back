@@ -15,11 +15,17 @@ from src.container import Container
 from src.domain.exceptions import NotFoundError
 from src.domain.model.image import MAX_FILE_BYTES
 from src.domain.model.supplement import DoseUnit
-from tests.integration.helpers import PASSWORD, a_photo, bearer, is_gone, register
+from tests.integration.helpers import (
+    MAGNESIUM,
+    Headers,
+    a_photo,
+    add_supplement,
+    is_gone,
+    register,
+)
 
 API = "/api/v1"
-MINIMAL = {"name": "Magnesium", "dose_amount": 2, "dose_unit": "capsule", "intakes_per_day": 2}
-COMPLETE = MINIMAL | {
+COMPLETE = MAGNESIUM | {
     "days_per_week": 5,
     "description": "Bisglycinate.\nFor the muscles.",
     "purchase_url": "https://example.com/magnesium",
@@ -27,32 +33,6 @@ COMPLETE = MINIMAL | {
     "strength": "400 mg par gélule",
     "timing": "au réveil et au coucher",
 }
-
-type Headers = dict[str, str]
-
-
-@pytest.fixture
-async def alice(client: httpx.AsyncClient) -> Headers:
-    return bearer(await register(client, "Alice"))
-
-
-@pytest.fixture
-async def bob(client: httpx.AsyncClient) -> Headers:
-    return bearer(await register(client, "Bob"))
-
-
-@pytest.fixture
-async def admin(client: httpx.AsyncClient, container: Container) -> Headers:
-    await container.auth.create_admin("root@example.com", "Root", PASSWORD)
-    account = {"email": "root@example.com", "password": PASSWORD}
-    return bearer((await client.post(f"{API}/auth/login", json=account)).json())
-
-
-async def add(client: httpx.AsyncClient, owner: Headers, **fields: object) -> dict[str, Any]:
-    response = await client.post(f"{API}/supplements", json=MINIMAL | fields, headers=owner)
-    assert response.status_code == 201, response.text
-    supplement: dict[str, Any] = response.json()
-    return supplement
 
 
 def path(supplement: dict[str, Any]) -> str:
@@ -76,7 +56,7 @@ async def doses(container: Container, supplement: dict[str, Any]) -> list[tuple[
 async def test_a_visitor_reads_a_program_and_a_supplement(
     client: httpx.AsyncClient, alice: Headers
 ) -> None:
-    created = await add(client, alice, **COMPLETE)
+    created = await add_supplement(client, alice, **COMPLETE)
     await client.put(f"{path(created)}/image", content=a_photo(), headers=alice)
 
     supplement = (await client.get(path(created))).json()
@@ -96,9 +76,9 @@ async def test_a_visitor_reads_a_program_and_a_supplement(
 async def test_only_the_name_and_the_dose_are_required(
     client: httpx.AsyncClient, alice: Headers
 ) -> None:
-    created = await add(client, alice)
+    created = await add_supplement(client, alice)
 
-    assert created == MINIMAL | {
+    assert created == MAGNESIUM | {
         "id": created["id"],
         "owner_id": created["owner_id"],
         "days_per_week": 7,
@@ -115,8 +95,8 @@ async def test_a_program_goes_from_the_first_added_to_the_last(
     client: httpx.AsyncClient, alice: Headers, bob: Headers
 ) -> None:
     names = ["Zinc", "Creatine", "Magnesium"]
-    created = [await add(client, alice, name=name) for name in names]
-    await add(client, bob, name="Whey")
+    created = [await add_supplement(client, alice, name=name) for name in names]
+    await add_supplement(client, bob, name="Whey")
     await client.patch(path(created[0]), json={"timing": "at noon"}, headers=alice)
 
     program = await client.get(f"{API}/users/{created[0]['owner_id']}/supplements")
@@ -140,7 +120,7 @@ async def test_an_empty_program_is_not_an_error_but_an_unknown_user_is(
 async def test_a_dose_keeps_its_exact_value(
     client: httpx.AsyncClient, alice: Headers, amount: float | str
 ) -> None:
-    created = await add(client, alice, dose_amount=amount)
+    created = await add_supplement(client, alice, dose_amount=amount)
 
     assert (await client.get(path(created))).json()["dose_amount"] == float(amount)
 
@@ -171,9 +151,9 @@ async def test_a_dose_keeps_its_exact_value(
 async def test_the_same_values_are_refused_when_adding_and_when_editing(
     client: httpx.AsyncClient, alice: Headers, changes: dict[str, object], code: str
 ) -> None:
-    created = await add(client, alice)
+    created = await add_supplement(client, alice)
 
-    adding = await client.post(f"{API}/supplements", json=MINIMAL | changes, headers=alice)
+    adding = await client.post(f"{API}/supplements", json=MAGNESIUM | changes, headers=alice)
     editing = await client.patch(path(created), json=changes, headers=alice)
 
     assert [(r.status_code, r.json()["code"]) for r in (adding, editing)] == [(422, code)] * 2
@@ -181,11 +161,11 @@ async def test_the_same_values_are_refused_when_adding_and_when_editing(
     assert program.json() == [created]
 
 
-@pytest.mark.parametrize("missing", list(MINIMAL))
+@pytest.mark.parametrize("missing", list(MAGNESIUM))
 async def test_a_required_field_is_missing(
     client: httpx.AsyncClient, alice: Headers, missing: str
 ) -> None:
-    body = {name: value for name, value in MINIMAL.items() if name != missing}
+    body = {name: value for name, value in MAGNESIUM.items() if name != missing}
 
     response = await client.post(f"{API}/supplements", json=body, headers=alice)
 
@@ -196,7 +176,7 @@ async def test_a_required_field_is_missing(
 async def test_editing_tells_a_missing_field_from_a_cleared_one(
     client: httpx.AsyncClient, alice: Headers
 ) -> None:
-    created = await add(client, alice, **COMPLETE)
+    created = await add_supplement(client, alice, **COMPLETE)
 
     response = await client.patch(
         path(created), json={"name": "Zinc", "purchase_url": None}, headers=alice
@@ -210,7 +190,7 @@ async def test_editing_tells_a_missing_field_from_a_cleared_one(
 async def test_a_new_dose_keeps_the_history_until_the_unit_changes(
     client: httpx.AsyncClient, container: Container, alice: Headers
 ) -> None:
-    created = await add(client, alice)
+    created = await add_supplement(client, alice)
     async with container.database.engine.begin() as connection:
         await connection.execute(text("UPDATE doses SET starts_on = starts_on - 10"))
 
@@ -230,7 +210,7 @@ async def test_a_new_dose_keeps_the_history_until_the_unit_changes(
 async def test_a_simultaneous_change_waits_then_starts_from_the_new_dose(
     client: httpx.AsyncClient, container: Container, alice: Headers
 ) -> None:
-    created = await add(client, alice)
+    created = await add_supplement(client, alice)
     async with container.database.engine.begin() as connection:
         await connection.execute(text("UPDATE doses SET starts_on = starts_on - 10"))
 
@@ -252,7 +232,7 @@ async def test_a_simultaneous_change_waits_then_starts_from_the_new_dose(
 async def test_the_image_is_public_until_it_is_replaced_or_removed(
     client: httpx.AsyncClient, anonymous: httpx.AsyncClient, alice: Headers
 ) -> None:
-    created = await add(client, alice)
+    created = await add_supplement(client, alice)
     urls = []
     for _ in range(2):
         response = await client.put(f"{path(created)}/image", content=a_photo(), headers=alice)
@@ -275,7 +255,7 @@ async def test_the_image_is_public_until_it_is_replaced_or_removed(
 async def test_a_file_that_is_not_an_image_is_refused(
     client: httpx.AsyncClient, alice: Headers
 ) -> None:
-    created = await add(client, alice)
+    created = await add_supplement(client, alice)
 
     response = await client.put(f"{path(created)}/image", content=b"text", headers=alice)
 
@@ -288,7 +268,7 @@ async def attempts(
     client: httpx.AsyncClient, alice: Headers
 ) -> AsyncIterator[dict[str, dict[str, Any]]]:
     """Every request that changes a supplement of Alice, which is unchanged at the end."""
-    created = await add(client, alice)
+    created = await add_supplement(client, alice)
     await client.put(f"{path(created)}/image", content=a_photo(), headers=alice)
     before = (await client.get(path(created))).json()
     yield {
@@ -307,7 +287,7 @@ async def attempts(
 async def test_a_visitor_changes_nothing(
     client: httpx.AsyncClient, attempts: dict[str, dict[str, Any]]
 ) -> None:
-    attempts["add"] = {"method": "POST", "url": f"{API}/supplements", "json": MINIMAL}
+    attempts["add"] = {"method": "POST", "url": f"{API}/supplements", "json": MAGNESIUM}
     # Too large for an image: the answer comes before the file is read.
     attempts["replace the image"]["content"] = b"x" * (MAX_FILE_BYTES + 1)
 
@@ -334,7 +314,7 @@ async def test_an_admin_can_only_delete(
         response = await client.request(**request, headers=admin)
         assert response.status_code == 403, name
 
-    created = await add(client, alice)
+    created = await add_supplement(client, alice)
     assert (await client.delete(path(created), headers=admin)).status_code == 204
     assert (await client.get(path(created))).status_code == 404
 
@@ -342,7 +322,7 @@ async def test_an_admin_can_only_delete(
 async def test_deleting_a_supplement_deletes_everything_about_it(
     client: httpx.AsyncClient, anonymous: httpx.AsyncClient, container: Container, alice: Headers
 ) -> None:
-    deleted, kept = await add(client, alice), await add(client, alice)
+    deleted, kept = await add_supplement(client, alice), await add_supplement(client, alice)
     images = {}
     for each in (deleted, kept):
         response = await client.put(f"{path(each)}/image", content=a_photo(), headers=alice)
@@ -428,7 +408,7 @@ async def test_nobody_sees_half_of_a_change(
 async def test_deleting_an_account_deletes_its_program(
     client: httpx.AsyncClient, anonymous: httpx.AsyncClient, alice: Headers, bob: Headers
 ) -> None:
-    deleted, kept = await add(client, alice), await add(client, bob)
+    deleted, kept = await add_supplement(client, alice), await add_supplement(client, bob)
     images = [
         (await client.put(f"{path(supplement)}/image", content=a_photo(), headers=owner)).json()
         for supplement, owner in ((deleted, alice), (kept, bob))

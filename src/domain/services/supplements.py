@@ -7,7 +7,7 @@ from functools import partial
 from typing import Unpack
 from uuid import UUID, uuid4
 
-from src.domain.exceptions import ForbiddenError, NotFoundError
+from src.domain.exceptions import DoseUnitInUseError, ForbiddenError, NotFoundError
 from src.domain.model.image import ImageSlot, supplement_prefix
 from src.domain.model.supplement import Dose, DoseUnit, Supplement, SupplementChanges
 from src.domain.model.user import Role, User
@@ -79,10 +79,13 @@ class SupplementService:
     ) -> Supplement:
         async with self._unit_of_work() as work:
             supplement = await work.supplements.lock(supplement_id)
-            _check_owner(supplement, user)
+            check_owner(supplement, user)
             updated = replace(
                 supplement.edited(changes, self._clock.today()), updated_at=self._clock.now()
             )
+            unit_changes = updated.dose_unit != supplement.dose_unit
+            if unit_changes and await work.restocks.of_supplement(supplement_id):
+                raise DoseUnitInUseError
             await work.supplements.update(updated)
             await work.commit()
         return updated
@@ -91,7 +94,7 @@ class SupplementService:
         async with self._unit_of_work() as work:
             supplement = await work.supplements.lock(supplement_id)
             if Role.ADMIN not in user.roles:
-                _check_owner(supplement, user)
+                check_owner(supplement, user)
             await work.supplements.delete(supplement_id)
             await self._images.delete_all(supplement_prefix(supplement.owner_id, supplement_id))
             await work.commit()
@@ -99,7 +102,7 @@ class SupplementService:
     async def replace_image(self, user: User, supplement_id: UUID, content: bytes) -> str:
         """Returns the key of the new image."""
         # Refused now rather than after converting and sending the image.
-        _check_owner(await self.get(supplement_id), user)
+        check_owner(await self.get(supplement_id), user)
         return await self._images.replace(
             ImageSlot.supplement(user.id, supplement_id),
             content,
@@ -113,7 +116,7 @@ class SupplementService:
         """Returns the key it replaces."""
         async with self._unit_of_work() as work:
             supplement = await work.supplements.lock(supplement_id)
-            _check_owner(supplement, user)
+            check_owner(supplement, user)
             await work.supplements.update(
                 replace(supplement, image_key=key, updated_at=self._clock.now())
             )
@@ -121,6 +124,6 @@ class SupplementService:
         return supplement.image_key
 
 
-def _check_owner(supplement: Supplement, user: User) -> None:
+def check_owner(supplement: Supplement, user: User) -> None:
     if supplement.owner_id != user.id:
         raise ForbiddenError("This supplement belongs to someone else.")

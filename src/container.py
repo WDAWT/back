@@ -12,6 +12,7 @@ from src.config import Settings
 from src.domain.ports.image_storage import ImageStorage
 from src.domain.services.auth import AuthService
 from src.domain.services.images import ImageService
+from src.domain.services.restocks import RestockService
 from src.domain.services.supplements import SupplementService
 from src.domain.services.users import UserService
 
@@ -25,6 +26,7 @@ class Container:
     images: ImageService
     users: UserService
     supplements: SupplementService
+    restocks: RestockService
 
 
 def build_container(settings: Settings) -> Container:
@@ -46,6 +48,7 @@ def build_container(settings: Settings) -> Container:
         images=images,
         users=UserService(database.unit_of_work, images, clock),
         supplements=SupplementService(database.unit_of_work, images, clock),
+        restocks=RestockService(database.unit_of_work, clock),
     )
 
 

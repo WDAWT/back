@@ -43,6 +43,17 @@ class InvalidPurchaseUrlError(InvalidInputError):
     code = "invalid_purchase_url"
 
 
+class InvalidQuantityError(InvalidInputError):
+    code = "invalid_quantity"
+
+
+class FuturePurchaseError(InvalidInputError):
+    code = "future_purchase"
+
+    def __init__(self) -> None:
+        super().__init__("The purchase date cannot be in the future.")
+
+
 class InvalidImageError(InvalidInputError):
     code = "invalid_image"
 
@@ -96,3 +107,10 @@ class UsernameTakenError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("This username is already used.")
+
+
+class DoseUnitInUseError(ConflictError):
+    code = "dose_unit_in_use"
+
+    def __init__(self) -> None:
+        super().__init__("The unit cannot change any more: the restocks are counted in it.")

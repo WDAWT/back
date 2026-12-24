@@ -182,7 +182,7 @@ The run-out date and the stock left are computed when they are read, never store
 3. At each purchase, add the quantity bought to the stock left.
 4. After the last purchase, count the whole days the stock covers. The run-out date is the purchase date plus these days.
 
-The stock left today follows the same steps and stops at the end of yesterday.
+The stock left today follows the same steps and stops at the end of yesterday. It is rounded to 3 decimals, like the quantities.
 
 Each day uses the dose of that day, and counts for a seventh of its week: `dose_amount × intakes_per_day × days_per_week / 7`.
 
@@ -192,7 +192,7 @@ Each day uses the dose of that day, and counts for a seventh of its week: `dose_
 | The same, then 120 more on January 24, when 28 are left | March 2 |
 | 20 g a day from January 1 and 5 g a day from January 8, 500 g bought on January 1 | March 21 |
 
-The reminder concerns the restock entered last. Entering a forgotten purchase moves the run-out date, so it allows a new reminder.
+The reminder starts one week before the run-out date. It concerns the restock entered last. Entering a forgotten purchase moves the run-out date, so it allows a new reminder.
 
 ## Why it is built this way
 

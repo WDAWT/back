@@ -16,30 +16,15 @@ from src.domain.exceptions import (
 )
 from src.domain.model.image import ImageSlot, supplement_prefix
 from src.domain.model.supplement import Dose, DoseUnit, Supplement, SupplementChanges
-from src.domain.model.user import Role, User
+from src.domain.model.user import User
 from src.domain.services.images import ImageService
 from src.domain.services.supplements import SupplementService
 from tests.fakes.clock import FakeClock
 from tests.fakes.images import FakeImageConverter, InMemoryImageStorage
 from tests.fakes.unit_of_work import InMemoryUnitOfWork
+from tests.unit.helpers import ADMIN, ALICE, BOB
 
 DAY = timedelta(days=1)
-CREATED = datetime(2027, 1, 1, tzinfo=UTC)
-
-
-def a_user(name: str, *roles: Role) -> User:
-    return User(
-        id=uuid4(),
-        email=f"{name.lower()}@example.com",
-        username=name,
-        password_hash="hash",
-        roles=frozenset({Role.USER, *roles}),
-        created_at=CREATED,
-        updated_at=CREATED,
-    )
-
-
-ALICE, BOB, ADMIN = a_user("Alice"), a_user("Bob"), a_user("Root", Role.ADMIN)
 
 
 @pytest.fixture
