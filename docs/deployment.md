@@ -49,6 +49,8 @@ readinessProbe:
 
 The API uses about 100 MB of memory, and up to 360 MB for a moment when it converts the largest images it accepts. It converts them one at a time.
 
+Users send images of up to 5 MB, so the ingress must accept requests of that size. Ingress-nginx stops at 1 MB by default: set `nginx.ingress.kubernetes.io/proxy-body-size: 6m`.
+
 `/health/live` only says that the process answers. `/health/ready` returns 503 while the database does not answer or its schema is older than the code: the pod then receives no traffic, but is not restarted. A newer schema is accepted, so that the old pods keep working during a deployment.
 
 ## Environment variables
