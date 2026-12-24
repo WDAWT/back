@@ -135,6 +135,15 @@ async def test_transparency_is_kept(mode: str) -> None:
     assert result.convert("RGBA").getchannel("A").getpixel((256, 256)) == 255
 
 
+async def test_a_grey_image_with_16_bits_per_pixel_keeps_its_shades() -> None:
+    # Pillow reads this kind of PNG in a mode of its own, unlike all the others.
+    middle_grey = Image.new("I;16", (60, 40), 0x8000)
+
+    result = await convert(encode(middle_grey, "PNG"))
+
+    assert is_close(result.convert("RGB").getpixel((30, 20)), (128, 128, 128))
+
+
 async def test_only_the_first_frame_of_an_animation_is_kept() -> None:
     frames = [Image.new("RGB", (50, 50), color) for color in (RED, BLUE)]
     content = encode(frames[0], "WEBP", save_all=True, append_images=frames[1:], duration=100)

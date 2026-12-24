@@ -47,6 +47,9 @@ def _decode(content: bytes, max_side: int) -> Image.Image:
         if image.mode in ("1", "P"):
             # Pillow only shrinks these modes by dropping pixels.
             image = image.convert("RGBA" if image.has_transparency_data else "RGB")
+        if image.mode == "I;16":
+            # Pillow would cut these greys at 255 instead of scaling them: the image would be white.
+            image = image.point(lambda grey: grey / 256).convert("L")
         image.thumbnail((max_side, max_side))
         # Phones store the pixels lying down, and the way up in the metadata removed afterwards.
         return ImageOps.exif_transpose(image)
