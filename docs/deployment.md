@@ -39,9 +39,10 @@ readinessProbe:
   httpGet:
     path: /health/ready
     port: 8000
+  timeoutSeconds: 3 # the API waits 2 seconds for the database
 ```
 
-`/health/live` only says that the process answers. From lot 4, `/health/ready` returns 503 while the database is unreachable or its schema is older than the code: the pod then receives no traffic, but is not restarted.
+`/health/live` only says that the process answers. `/health/ready` returns 503 while the database does not answer or its schema is older than the code: the pod then receives no traffic, but is not restarted. A newer schema is accepted, so that the old pods keep working during a deployment.
 
 ## Environment variables
 
@@ -66,7 +67,7 @@ The image already contains its version: do not set `APP_VERSION`.
 
 ## Migrations
 
-Available from lot 4. The command, run with the same image and the same variables as the API, is:
+The API never changes the tables itself. The command, run with the same image and the same variables as the API, is:
 
 ```bash
 alembic upgrade head
@@ -95,6 +96,8 @@ spec:
 ```
 
 This job starts before anything else in its Application. PostgreSQL and the Secret it reads must therefore exist already, for example in another Application.
+
+To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
 
 ## Argo CD Image Updater
 

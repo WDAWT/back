@@ -26,7 +26,34 @@ The tables and the run-out calculation are described in [Database](database.md).
 
 ## Starting up
 
-`src/main.py` loads the settings, builds the container and passes it to `create_app`. Nothing else reads the environment. Tests call `create_app` with their own container.
+`src/main.py` loads the settings, builds the container and passes it to `create_app`. Building the container opens no connection. Apart from `src/main.py`, only the migrations read the environment. Tests call `create_app` with their own container.
+
+## Transactions
+
+A use case opens one unit of work, and everything it writes is saved together:
+
+```python
+async with self._unit_of_work() as work:
+    ...
+    await work.commit()
+```
+
+Leaving the block without `commit`, because of an error or an oversight, saves nothing.
+
+The repositories are attributes of the unit of work and share its transaction. They inherit from `SqlAlchemyRepository`, which provides `get`, `add`, `update` and `delete`, and only describe how an entity becomes a row and back. `conflicts` gives the business error to raise when a unique constraint is broken: two simultaneous requests can both check that an e-mail address is free.
+
+## Changing the schema
+
+Every change is approved and described in [Database](database.md) first. Then:
+
+1. Edit `src/adapters/sqlalchemy/models.py`.
+2. Generate the migration on an up-to-date database: `uv run alembic revision --autogenerate -m "add a column"`.
+3. Read it again and write by hand what Alembic does not see: the `CHECK` constraints and the changes of data.
+4. Format it: `uv run ruff check --fix . && uv run ruff format .`
+
+The integration tests compare the models with the migrations, `CHECK` constraints included, and run the migrations up, down and up again. `uv run alembic upgrade head --sql` shows the SQL without running it.
+
+During a deployment, the previous version keeps running on the new schema for a moment. To remove or rename a column, first release a version that no longer uses it.
 
 ## Errors
 
@@ -57,4 +84,4 @@ Tests run in random order (`pytest-randomly`), so they cannot depend on each oth
 
 ## Container image
 
-The final stage contains the virtual environment, `src` and `migrations`, without development dependencies. It runs as UID 10001 and works with a read-only filesystem. The CI passes the version through the `APP_VERSION` build argument. `docker compose up` runs this same image, with a read-only filesystem too.
+The final stage contains the virtual environment, `src`, `migrations` and `alembic.ini`, without development dependencies. It runs as UID 10001 and works with a read-only filesystem. The CI passes the version through the `APP_VERSION` build argument. `docker compose up` runs this same image, with a read-only filesystem too.

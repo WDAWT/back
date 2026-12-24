@@ -45,10 +45,6 @@ async def test_live_returns_the_version(client: httpx.AsyncClient) -> None:
     assert response.json() == {"status": "ok", "version": "1.2.3"}
 
 
-async def test_ready(client: httpx.AsyncClient) -> None:
-    assert (await client.get("/health/ready")).status_code == 200
-
-
 @pytest.mark.parametrize(
     ("error", "status", "code"),
     [

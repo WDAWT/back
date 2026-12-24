@@ -11,26 +11,30 @@ x-healthcheck: &healthcheck
   start_period: 60s
   start_interval: 1s
 
+# Shared by the API and by the commands that prepare its services.
+x-app: &app
+  env_file:
+    - path: .env.example
+    - path: .env
+      required: false
+  environment:
+    # Inside Docker, services reach each other by name instead of localhost.
+    DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-wdawt}:${POSTGRES_PASSWORD:-wdawt-local}@postgres:5432/${POSTGRES_DB:-wdawt}
+    S3_ENDPOINT_URL: http://storage:9000
+  # Same constraint as on the cluster.
+  read_only: true
+
 services:
   api:
+    <<: *app
     build: .
     # Rebuilds on every `up`, so that the API always runs the code of the current branch.
     pull_policy: build
-    env_file:
-      - path: .env.example
-      - path: .env
-        required: false
-    environment:
-      # Inside Docker, services reach each other by name instead of localhost.
-      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-wdawt}:${POSTGRES_PASSWORD:-wdawt-local}@postgres:5432/${POSTGRES_DB:-wdawt}
-      S3_ENDPOINT_URL: http://storage:9000
-    # Same constraint as on the cluster.
-    read_only: true
     ports:
       - "127.0.0.1:8000:8000"
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       storage:
         condition: service_healthy
     healthcheck:
@@ -40,6 +44,16 @@ services:
         - python
         - -c
         - import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/health/live")
+
+  # Creates or updates the tables, then stops. On the cluster, a job does the same.
+  migrate:
+    <<: *app
+    image: wdawt-api # built by the api service
+    pull_policy: never
+    command: [alembic, upgrade, head]
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   postgres:
     image: postgres:18
