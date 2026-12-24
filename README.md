@@ -1,2 +1,56 @@
-# back
-backend for WDAWT
+# WDAWT – backend
+
+*What Drugs Are We Taking*. The name is a joke: the site is about **food supplements**. Users list the supplements they take, anyone can browse their programs, and the site warns them one week before they run out.
+
+This repository contains the API. The front end will live in its own repository.
+
+## Run it
+
+You need Docker.
+
+```bash
+docker compose up
+```
+
+This builds the API from the branch you are on, and starts it with PostgreSQL and the S3 storage.
+
+- API documentation, where you can try every route: <http://localhost:8000/docs>
+- Health: <http://localhost:8000/health/live> and <http://localhost:8000/health/ready>
+- Storage console: <http://localhost:9001/rustfs/console/>, with the `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` of `.env.example`
+
+After switching to another branch, stop with Ctrl+C and run the same command again: the API is rebuilt every time. `docker compose down` removes the containers and keeps the data. Add `-v` to delete the data too.
+
+## Work on the code
+
+You also need [uv](https://docs.astral.sh/uv/). Keep the services in Docker and run the API on your machine, so that it reloads on every change:
+
+```bash
+cp .env.example .env
+docker compose up -d --wait postgres storage
+uv sync
+uv run uvicorn src.main:app --reload
+```
+
+If the `api` container is running, stop it first with `docker compose stop api`: both use port 8000.
+
+## Check your changes
+
+```bash
+uv run ruff format --check . && uv run ruff check .
+uv run mypy
+uv run lint-imports
+uv run pytest tests/unit --cov=src/domain --cov-fail-under=80
+```
+
+## Configuration
+
+Every variable is described in [`.env.example`](.env.example) and validated at startup by [`src/config.py`](src/config.py). If one is missing or invalid, the API stops and names it.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Working rules](CLAUDE.md), for contributors and coding agents
+
+## License
+
+[MIT](LICENSE)
