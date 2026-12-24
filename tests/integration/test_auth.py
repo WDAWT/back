@@ -138,6 +138,21 @@ async def test_an_expired_session_is_refused_then_deleted(
     assert (await refresh(client, bob)).status_code == 401
 
 
+async def test_the_second_of_two_simultaneous_password_changes_is_refused(
+    client: httpx.AsyncClient,
+) -> None:
+    headers = bearer(await register(client))
+
+    async def change(new: str) -> int:
+        body = {"current_password": PASSWORD, "new_password": new}
+        response = await client.put("/api/v1/users/me/password", json=body, headers=headers)
+        return response.status_code
+
+    statuses = await asyncio.gather(change("the first one"), change("the second one"))
+
+    assert sorted(statuses) == [200, 422]
+
+
 async def test_changing_the_password(client: httpx.AsyncClient) -> None:
     phone = await register(client)
     bob = await register(client, "Bob")

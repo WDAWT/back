@@ -4,7 +4,8 @@ from datetime import datetime
 from typing import Self
 from uuid import UUID
 
-from src.domain.exceptions import EmailTakenError, UsernameTakenError
+from src.domain.exceptions import EmailTakenError, NotFoundError, UsernameTakenError
+from src.domain.model.page import Page
 from src.domain.model.token import RefreshToken
 from src.domain.model.user import User
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
@@ -19,6 +20,11 @@ class InMemoryUserRepository(UserRepository):
     async def get(self, user_id: UUID) -> User | None:
         return self._users.get(user_id)
 
+    async def lock(self, user_id: UUID) -> User:
+        if user_id not in self._users:
+            raise NotFoundError("User not found")
+        return self._users[user_id]
+
     async def get_by_email(self, email: str) -> User | None:
         return next((user for user in self._users.values() if user.email == email), None)
 
@@ -32,6 +38,13 @@ class InMemoryUserRepository(UserRepository):
 
     async def update(self, user: User) -> None:
         await self.add(user)
+
+    async def page(self, limit: int, offset: int) -> Page[User]:
+        users = sorted(self._users.values(), key=lambda user: user.username.lower())
+        return Page(users[offset : offset + limit], len(users))
+
+    async def delete(self, user_id: UUID) -> None:
+        self._users.pop(user_id, None)
 
 
 class InMemoryRefreshTokenRepository(RefreshTokenRepository):

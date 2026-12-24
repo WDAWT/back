@@ -82,17 +82,18 @@ class AuthService:
             await self._revoke(work, refresh_token)
             await work.commit()
 
-    async def change_password(self, user: User, current: str, new: str) -> Tokens:
+    async def change_password(self, user_id: UUID, current: str, new: str) -> Tokens:
         """Logs out every device, and returns new tokens for the one that made the change."""
         check_password(new)
-        if not await self._passwords.verify(current, user.password_hash):
-            raise WrongPasswordError("The current password is wrong.")
-        now = self._clock.now()
-        changed = replace(user, password_hash=await self._passwords.hash(new), updated_at=now)
         async with self._unit_of_work() as work:
-            await work.users.update(changed)
-            await work.refresh_tokens.revoke_all(user.id, now)
-            tokens = await self._open_session(work, user.id)
+            user = await work.users.lock(user_id)
+            if not await self._passwords.verify(current, user.password_hash):
+                raise WrongPasswordError("The current password is wrong.")
+            now = self._clock.now()
+            password_hash = await self._passwords.hash(new)
+            await work.users.update(replace(user, password_hash=password_hash, updated_at=now))
+            await work.refresh_tokens.revoke_all(user_id, now)
+            tokens = await self._open_session(work, user_id)
             await work.commit()
         return tokens
 

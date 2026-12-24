@@ -5,6 +5,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from datetime import datetime
 from enum import StrEnum
+from typing import TypedDict
 from uuid import UUID
 
 from src.domain.exceptions import InvalidEmailError, InvalidPasswordError, InvalidUsernameError
@@ -33,6 +34,13 @@ class User:
     avatar_key: str | None = None
     background_key: str | None = None
     restock_reminders_enabled: bool = False
+
+
+class ProfileChanges(TypedDict, total=False):
+    """What users edit in their profile. A missing key changes nothing."""
+
+    username: str
+    restock_reminders_enabled: bool
 
 
 def clean_email(value: str) -> str:

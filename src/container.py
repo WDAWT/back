@@ -12,6 +12,7 @@ from src.config import Settings
 from src.domain.ports.image_storage import ImageStorage
 from src.domain.services.auth import AuthService
 from src.domain.services.images import ImageService
+from src.domain.services.users import UserService
 
 
 @dataclass(frozen=True)
@@ -21,12 +22,15 @@ class Container:
     auth: AuthService
     image_storage: ImageStorage
     images: ImageService
+    users: UserService
 
 
 def build_container(settings: Settings) -> Container:
     """Opens no connection: the API starts even when its services are not ready."""
     database = Database(settings.database_url.get_secret_value())
     image_storage = build_image_storage(settings)
+    images = ImageService(image_storage, PillowImageConverter())
+    clock = SystemClock()
     return Container(
         settings=settings,
         database=database,
@@ -34,10 +38,11 @@ def build_container(settings: Settings) -> Container:
             unit_of_work=database.unit_of_work,
             passwords=Argon2PasswordHasher(),
             tokens=JwtTokenProvider(settings.jwt_secret.get_secret_value()),
-            clock=SystemClock(),
+            clock=clock,
         ),
         image_storage=image_storage,
-        images=ImageService(image_storage, PillowImageConverter()),
+        images=images,
+        users=UserService(database.unit_of_work, images, clock),
     )
 
 
