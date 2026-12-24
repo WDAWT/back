@@ -144,11 +144,9 @@ Recording a purchase locks its supplement, and so does changing the unit. Of two
 
 ## Reminders and notifications
 
-Every day, APScheduler calls `ReminderService.run`, which goes through the supplements of the users who want to be warned. When one runs out within a week, a single transaction creates the notification and marks the restock entered last. A restock is only marked once, so:
+Every day, APScheduler calls `ReminderService.run`, which goes through the supplements of the users who want to be warned. When one runs out in 7 days or less, a single transaction creates the notification and marks the restock entered last. If the server was down on the first of these days, the next run therefore catches up.
 
-- running the job twice, or on two servers at the same time, creates one notification;
-- a deleted notification does not come back;
-- if the server was down on the planned day, the next run catches up.
+A restock is only marked once. Running the job twice, or on two servers at the same time, creates one notification, and a deleted notification does not come back.
 
 Each supplement has its own transaction, so a problem with one does not deprive the others of their reminder.
 
