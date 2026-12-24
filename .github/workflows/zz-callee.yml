@@ -1,0 +1,38 @@
+name: Throwaway callee
+on:
+  workflow_call:
+    inputs:
+      tags:
+        type: string
+        required: true
+permissions: {}
+jobs:
+  build:
+    name: Build (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    outputs:
+      amd64: ${{ steps.push.outputs.amd64 }}
+      arm64: ${{ steps.push.outputs.arm64 }}
+    steps:
+      - id: push
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: echo "$ARCH=digest-of-$(uname -m)" >>"$GITHUB_OUTPUT"
+  manifest:
+    needs: build
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          AMD64: ${{ needs.build.outputs.amd64 }}
+          ARM64: ${{ needs.build.outputs.arm64 }}
+          TAGS: ${{ inputs.tags }}
+        run: |
+          echo "RESULT tags=[$TAGS] amd64=[$AMD64] arm64=[$ARM64]"
+          [[ $AMD64 == digest-of-x86_64 && $ARM64 == digest-of-aarch64 ]]

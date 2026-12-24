@@ -1,0 +1,18 @@
+name: Throwaway caller
+on:
+  pull_request:
+    branches: [develop]
+permissions: {}
+jobs:
+  tag:
+    runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - id: tag
+        run: echo "tag=dev-x" >>"$GITHUB_OUTPUT"
+  image:
+    needs: tag
+    uses: $/.github/workflows/zz-callee.yml
+    with:
+      tags: ${{ needs.tag.outputs.tag }} dev
