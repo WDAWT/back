@@ -1,0 +1,211 @@
+# Deployment
+
+Everything needed to write the Kubernetes manifests of the API.
+
+## Image
+
+`ghcr.io/wdawt/back`, for `linux/amd64` and `linux/arm64`.
+
+| | `dev` | `prod` |
+|---|---|---|
+| Published by | a merge into `develop` | a merge into `main` |
+| Unique tag, to deploy | `dev-20270115143000-a1b2c3d` (UTC date and short SHA of the commit) | `0.1.0` |
+| Moving tag, for manual use | `dev` | `latest` |
+
+`GET /health/live` returns the version that is running.
+
+## Container
+
+The API listens on port `8000`. It runs as UID and GID `10001`, writes nothing to its filesystem and needs no Linux capability:
+
+```yaml
+ports:
+  - containerPort: 8000
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 10001
+  runAsGroup: 10001
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop: [ALL]
+  seccompProfile:
+    type: RuntimeDefault
+resources:
+  requests:
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+livenessProbe:
+  httpGet:
+    path: /health/live
+    port: 8000
+readinessProbe:
+  httpGet:
+    path: /health/ready
+    port: 8000
+  timeoutSeconds: 3 # the API waits 2 seconds for the database
+```
+
+The API uses about 100 MB of memory. For a moment, it uses up to 360 MB when it converts the largest images it accepts, one at a time, and 64 MB more for each password it checks.
+
+Users send images of up to 5 MB, so the ingress must accept requests of that size. Ingress-nginx stops at 1 MB by default: set `nginx.ingress.kubernetes.io/proxy-body-size: 6m`.
+
+`/health/live` only says that the process answers. `/health/ready` returns 503 while the database does not answer or its schema is older than the code: the pod then receives no traffic, but is not restarted. A newer schema is accepted, so that the old pods keep working during a deployment.
+
+## Environment variables
+
+The API checks them when it starts. If one is missing or invalid, it stops and names it in the logs.
+
+| Variable | Secret | Value |
+|---|---|---|
+| `APP_ENV` | | `dev` or `prod` |
+| `LOG_LEVEL` | | `DEBUG`, `INFO` (default), `WARNING` or `ERROR` |
+| `CORS_ORIGINS` | | Origins of the front end, separated by commas: `https://app.example.com` |
+| `DATABASE_URL` | yes | `postgresql+asyncpg://user:password@host:5432/database`. Percent-encode the special characters of the password. |
+| `JWT_SECRET` | yes | At least 32 characters: `openssl rand -hex 32`. Use a different one for `dev` and `prod`. |
+| `S3_ENDPOINT_URL` | | Address the API uses to reach the storage |
+| `S3_PUBLIC_URL` | | Address browsers use to load the images. The API adds `/<bucket>/<key>`. |
+| `S3_REGION` | | `us-east-1` by default |
+| `S3_BUCKET` | | Name of the bucket |
+| `S3_ACCESS_KEY_ID` | yes | |
+| `S3_SECRET_ACCESS_KEY` | yes | |
+| `RESTOCK_REMINDERS_HOUR` | | Hour at which the restock reminders are created every day, in France: `8` by default |
+| `FORWARDED_ALLOW_IPS` | | `*` if the API can only be reached through the ingress. It then trusts the `X-Forwarded-*` headers, which hold the client's address and `https`. |
+
+The image already contains its version: do not set `APP_VERSION`.
+
+## Bucket
+
+The images live in one bucket, where everyone can read an object and nobody can list them. This command creates the bucket if it is missing and sets its policy. Run it once before the first upload, for example with `kubectl exec` in the pod of the API, which already has the right variables. Running it again is harmless:
+
+```bash
+python -m src.entrypoints.cli create-bucket
+```
+
+If the credentials of the API are not allowed to do that, create the bucket yourself with this policy, where `wdawt` is the value of `S3_BUCKET`:
+
+```json
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Effect": "Allow",
+      "Principal": "*",
+      "Action": ["s3:GetObject"],
+      "Resource": ["arn:aws:s3:::wdawt/*"]
+    }
+  ]
+}
+```
+
+The API then needs `s3:PutObject` and `s3:DeleteObject` on `wdawt/*`, and `s3:ListBucket` on `wdawt`.
+
+## Migrations
+
+The API never changes the tables itself. The command, run with the same image and the same variables as the API, is:
+
+```bash
+alembic upgrade head
+```
+
+New images are deployed automatically, so run it in a job that Argo CD completes before it updates the API. If it fails, the previous version stays in place.
+
+```yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: wdawt-migrate
+  annotations:
+    argocd.argoproj.io/hook: Sync
+    argocd.argoproj.io/hook-delete-policy: BeforeHookCreation
+    argocd.argoproj.io/sync-wave: "-1"
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: migrate
+          image: ghcr.io/wdawt/back:0.1.0 # always the tag of the API
+          command: [alembic, upgrade, head]
+          # Same env and securityContext as the API.
+```
+
+Argo CD deploys the waves in order and waits until each one is healthy, so one Application can hold everything:
+
+| Wave | Content |
+|---|---|
+| `-3` | configuration and Secrets |
+| `-2` | PostgreSQL and the storage |
+| `-1` | this job |
+| `0` | the API |
+
+Put nothing after the API, neither a later wave nor a `PostSync` hook: Argo CD would wait until the API is healthy, and a broken version would block the deployment of its fix.
+
+To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
+
+## Daily job
+
+The API creates the restock reminders by itself, so there is no `CronJob` to write. Several pods can do it at the same time: a reminder is never created twice. If no pod is running at that hour, the next day catches up.
+
+## First admin
+
+No route creates an admin. This command does, and asks for the password. Run it once in the pod of the API, where `wdawt-api` stands for the name of the Deployment:
+
+```bash
+kubectl exec -it deploy/wdawt-api -- python -m src.entrypoints.cli create-admin --email you@example.com --username You
+```
+
+It creates a new account, so the address must not have one yet.
+
+## Argo CD Image Updater
+
+| | Strategy | Tags to follow |
+|---|---|---|
+| `dev` | `alphabetical` | `^dev-\d{14}-[0-9a-f]{7}$` |
+| `prod` | `semver` | `^\d+\.\d+\.\d+$` |
+
+The date comes first in the dev tags, so the last one in alphabetical order is the latest commit. The filters leave out the moving tags.
+
+With Image Updater 1.0 or later, where `wdawt-dev` and `wdawt-prod` stand for the names of the Applications:
+
+```yaml
+apiVersion: argocd-image-updater.argoproj.io/v1alpha1
+kind: ImageUpdater
+metadata:
+  name: wdawt-back
+  namespace: argocd
+spec:
+  applicationRefs:
+    - namePattern: wdawt-dev
+      images:
+        - alias: back
+          imageName: ghcr.io/wdawt/back
+          commonUpdateSettings:
+            updateStrategy: alphabetical
+            allowTags: 'regexp:^dev-\d{14}-[0-9a-f]{7}$'
+    - namePattern: wdawt-prod
+      images:
+        - alias: back
+          imageName: ghcr.io/wdawt/back
+          commonUpdateSettings:
+            updateStrategy: semver
+            allowTags: 'regexp:^\d+\.\d+\.\d+$'
+```
+
+With earlier versions, the same settings are annotations of each Application. For `dev`:
+
+```yaml
+argocd-image-updater.argoproj.io/image-list: back=ghcr.io/wdawt/back
+argocd-image-updater.argoproj.io/back.update-strategy: alphabetical
+argocd-image-updater.argoproj.io/back.allow-tags: 'regexp:^dev-\d{14}-[0-9a-f]{7}$'
+```
+
+For `prod`:
+
+```yaml
+argocd-image-updater.argoproj.io/image-list: back=ghcr.io/wdawt/back
+argocd-image-updater.argoproj.io/back.update-strategy: semver
+argocd-image-updater.argoproj.io/back.allow-tags: 'regexp:^\d+\.\d+\.\d+$'
+```

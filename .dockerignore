@@ -1,0 +1,8 @@
+# Only what the image needs gets in.
+*
+!pyproject.toml
+!uv.lock
+!src
+!alembic.ini
+!migrations
+**/__pycache__

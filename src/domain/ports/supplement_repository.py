@@ -1,0 +1,32 @@
+from abc import ABC, abstractmethod
+from uuid import UUID
+
+from src.domain.model.supplement import Supplement
+
+
+class SupplementRepository(ABC):
+    @abstractmethod
+    async def get(self, supplement_id: UUID) -> Supplement | None: ...
+
+    @abstractmethod
+    async def lock(self, supplement_id: UUID) -> Supplement:
+        """Reads a supplement in order to change it, like `UserRepository.lock`."""
+
+    @abstractmethod
+    async def of_owner(self, owner_id: UUID) -> list[Supplement]:
+        """From the first added to the last."""
+
+    @abstractmethod
+    async def with_reminders(self) -> list[Supplement]:
+        """Those of every user who wants to be warned before running out."""
+
+    @abstractmethod
+    async def add(self, supplement: Supplement) -> None: ...
+
+    @abstractmethod
+    async def update(self, supplement: Supplement) -> None:
+        """Only after `lock`."""
+
+    @abstractmethod
+    async def delete(self, supplement_id: UUID) -> None:
+        """Also deletes its doses, its restocks and the notifications about it."""

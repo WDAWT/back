@@ -1,2 +1,78 @@
-# back
-backend for WDAWT
+# WDAWT – backend
+
+*What Drugs Are We Taking*. The name is a joke: the site is about **food supplements**. Users list the supplements they take, anyone can browse their programs, and the site warns them one week before they run out.
+
+This repository contains the API. The front end will live in its own repository.
+
+## Run it
+
+You need Docker.
+
+```bash
+docker compose up
+```
+
+This builds the API from the branch you are on, starts it with PostgreSQL and the S3 storage, and prepares the tables and the bucket of the images.
+
+- API documentation, where you can try every route: <http://localhost:8000/docs>
+- Health: <http://localhost:8000/health/live> and <http://localhost:8000/health/ready>
+- Storage console: <http://localhost:9001/rustfs/console/>, with the `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` of `.env.example`
+
+To try the routes that require an account, create one with `POST /api/v1/auth/register`. Then click **Authorize** at the top of the page, and enter the same e-mail address and password. The access lasts 15 minutes.
+
+To create an admin, leave `docker compose up` running and type this in another terminal:
+
+```bash
+docker compose exec api python -m src.entrypoints.cli create-admin --email admin@example.com --username Admin
+```
+
+The restock reminders are created every day at 8:00, French time, for the users who turned them on in their profile. To see them right away, call `POST /api/v1/admin/jobs/restock-reminders` as an admin.
+
+After switching to another branch, stop with Ctrl+C and run the same command again: the API is rebuilt every time. `docker compose down` removes the containers and keeps the data. Add `-v` to delete the data too.
+
+If `migrate` stops with `Can't locate revision`, the database comes from a branch with a newer schema: delete the data and start again.
+
+## Work on the code
+
+You also need [uv](https://docs.astral.sh/uv/). Keep the services in Docker and run the API on your machine, so that it reloads on every change:
+
+```bash
+cp .env.example .env
+docker compose up -d --wait postgres storage
+uv sync
+uv run alembic upgrade head
+uv run python -m src.entrypoints.cli create-bucket # once
+uv run uvicorn src.main:app --reload
+```
+
+If the `api` container is running, stop it first with `docker compose stop api`: both use port 8000.
+
+## Check your changes
+
+```bash
+uv run ruff format --check . && uv run ruff check .
+uv run mypy
+uv run lint-imports
+uv run pytest tests/unit --cov=src/domain --cov-fail-under=80
+uv run pytest tests/integration # needs the services: docker compose up -d --wait postgres storage
+```
+
+The integration tests create their own database next to yours, and delete it at the end.
+
+Every pull request goes through the same checks, then builds, starts and scans the image on both architectures.
+
+## Configuration
+
+Every variable is described in [`.env.example`](.env.example) and validated at startup by [`src/config.py`](src/config.py). If one is missing or invalid, the API stops and names it.
+
+## Documentation
+
+- [Architecture](docs/architecture.md)
+- [Database](docs/database.md): tables, constraints and run-out date
+- [Deployment](docs/deployment.md): everything needed to write the manifests
+- [GitHub settings](docs/github-settings.md) the delivery relies on
+- [Working rules](CLAUDE.md), for contributors and coding agents
+
+## License
+
+[MIT](LICENSE)

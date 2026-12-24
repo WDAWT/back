@@ -1,0 +1,446 @@
+"""Rules on supplements: what is accepted, who can change it, and what becomes of the old doses."""
+
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from uuid import uuid4
+
+import pytest
+
+from src.domain.exceptions import (
+    ForbiddenError,
+    InvalidDoseError,
+    InvalidInputError,
+    InvalidPurchaseUrlError,
+    NotFoundError,
+)
+from src.domain.model.image import ImageSlot, supplement_prefix
+from src.domain.model.supplement import Dose, DoseUnit, Supplement, SupplementChanges
+from src.domain.model.user import User
+from src.domain.services.images import ImageService
+from src.domain.services.supplements import SupplementService
+from tests.fakes.clock import FakeClock
+from tests.fakes.images import FakeImageConverter, InMemoryImageStorage
+from tests.fakes.unit_of_work import InMemoryUnitOfWork
+from tests.unit.helpers import ADMIN, ALICE, BOB
+
+DAY = timedelta(days=1)
+
+
+@pytest.fixture
+def work() -> InMemoryUnitOfWork:
+    work = InMemoryUnitOfWork()
+    work.saved_users = {user.id: user for user in (ALICE, BOB, ADMIN)}
+    return work
+
+
+@pytest.fixture
+def clock() -> FakeClock:
+    return FakeClock()
+
+
+@pytest.fixture
+def storage() -> InMemoryImageStorage:
+    return InMemoryImageStorage()
+
+
+@pytest.fixture
+def supplements(
+    work: InMemoryUnitOfWork, storage: InMemoryImageStorage, clock: FakeClock
+) -> SupplementService:
+    return SupplementService(lambda: work, ImageService(storage, FakeImageConverter()), clock)
+
+
+async def add_magnesium(supplements: SupplementService, owner: User = ALICE) -> Supplement:
+    return await supplements.create(
+        owner,
+        name="Magnesium",
+        dose_amount=Decimal(2),
+        dose_unit=DoseUnit.CAPSULE,
+        intakes_per_day=2,
+        days_per_week=7,
+    )
+
+
+async def test_only_the_name_and_the_dose_are_required(
+    supplements: SupplementService, clock: FakeClock
+) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    assert magnesium == Supplement(
+        id=magnesium.id,
+        owner_id=ALICE.id,
+        name="Magnesium",
+        dose_unit=DoseUnit.CAPSULE,
+        doses=(Dose(clock.today(), Decimal(2), intakes_per_day=2, days_per_week=7),),
+        created_at=clock.now(),
+        updated_at=clock.now(),
+    )
+    assert await supplements.get(magnesium.id) == magnesium
+
+
+async def test_texts_are_tidied_and_an_empty_one_counts_as_none(
+    supplements: SupplementService,
+) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    edited = await supplements.update(
+        ALICE, magnesium.id, name=" Creatine\n", description="One line.\nAnother. ", timing="  "
+    )
+
+    assert edited.name == "Creatine"
+    assert edited.description == "One line.\nAnother."
+    assert edited.timing is None
+
+
+@pytest.mark.parametrize(
+    ("field", "max_length"),
+    [
+        ("name", 100),
+        ("description", 2000),
+        ("affiliate_code", 100),
+        ("strength", 100),
+        ("timing", 200),
+    ],
+)
+async def test_texts_have_a_maximum_length(
+    supplements: SupplementService, field: str, max_length: int
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    longest: SupplementChanges = {field: "é" * max_length}  # type: ignore[misc]
+    too_long: SupplementChanges = {field: "é" * (max_length + 1)}  # type: ignore[misc]
+
+    edited = await supplements.update(ALICE, magnesium.id, **longest)
+
+    assert getattr(edited, field) == "é" * max_length
+    with pytest.raises(InvalidInputError, match=f"{field.replace('_', ' ')}.*{max_length}"):
+        await supplements.update(ALICE, magnesium.id, **too_long)
+
+
+@pytest.mark.parametrize("name", ["", "   "])
+async def test_the_name_cannot_be_empty(supplements: SupplementService, name: str) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    with pytest.raises(InvalidInputError, match="name cannot be empty"):
+        await supplements.update(ALICE, magnesium.id, name=name)
+
+
+@pytest.mark.parametrize("amount", ["0.001", "0.1", "2.5000", "9999999.999"])
+async def test_accepted_doses(supplements: SupplementService, amount: str) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    edited = await supplements.update(ALICE, magnesium.id, dose_amount=Decimal(amount))
+
+    assert edited.dose.amount == Decimal(amount)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        *({"dose_amount": Decimal(amount)} for amount in ("0", "-1", "0.0001", "2.0005")),
+        *({"dose_amount": Decimal(amount)} for amount in ("10000000", "1e999999", "1e-999999")),
+        *({"intakes_per_day": number} for number in (-1, 0, 101)),
+        *({"days_per_week": number} for number in (-1, 0, 8)),
+    ],
+    ids=str,
+)
+async def test_refused_doses(
+    supplements: SupplementService, work: InMemoryUnitOfWork, changes: SupplementChanges
+) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    with pytest.raises(InvalidDoseError):
+        await supplements.update(ALICE, magnesium.id, **changes)
+
+    assert work.saved_supplements == {magnesium.id: magnesium}
+
+
+@pytest.mark.parametrize(
+    ("typed", "saved"),
+    [
+        ("http://example.com", "http://example.com"),
+        (" https://example.com/a?b=c#d ", "https://example.com/a?b=c#d"),
+        ("HTTPS://Example.com/Path", "https://Example.com/Path"),
+        ("https://boutique.exämple:8080/é", "https://boutique.exämple:8080/é"),
+        ("", None),
+    ],
+)
+async def test_accepted_purchase_links(
+    supplements: SupplementService, typed: str, saved: str | None
+) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    edited = await supplements.update(ALICE, magnesium.id, purchase_url=typed)
+
+    assert edited.purchase_url == saved
+
+
+@pytest.mark.parametrize(
+    "link",
+    [
+        "javascript:alert(1)",
+        "JavaScript://example.com/%0Aalert(1)",
+        "java\nscript:alert(1)",
+        "\x01javascript:alert(1)",
+        "data:text/html,<script>alert(1)</script>",
+        "ftp://example.com",
+        "//example.com",
+        "example.com",
+        "https:example.com",
+        "https://",
+        "https:///path",
+        "https://[",
+        "https://exam ple.com",
+        "https://example.com/\u202e",
+        "https://example.com/a\tb",
+    ],
+)
+async def test_refused_purchase_links(supplements: SupplementService, link: str) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    with pytest.raises(InvalidPurchaseUrlError):
+        await supplements.update(ALICE, magnesium.id, purchase_url=link)
+
+
+async def test_a_purchase_link_has_a_maximum_length(supplements: SupplementService) -> None:
+    magnesium = await add_magnesium(supplements)
+    link = "https://example.com/".ljust(2048, "a")
+
+    assert (await supplements.update(ALICE, magnesium.id, purchase_url=link)).purchase_url == link
+    with pytest.raises(InvalidInputError, match="2048"):
+        await supplements.update(ALICE, magnesium.id, purchase_url=link + "a")
+
+
+async def test_editing_keeps_what_is_not_mentioned_and_clears_what_is_none(
+    supplements: SupplementService, clock: FakeClock
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    complete = await supplements.update(
+        ALICE,
+        magnesium.id,
+        description="Bisglycinate",
+        purchase_url="https://example.com",
+        affiliate_code="ALICE10",
+        strength="400 mg per capsule",
+        timing="in the evening",
+    )
+    clock.advance(timedelta(minutes=1))
+
+    edited = await supplements.update(ALICE, magnesium.id, description=None, timing="at noon")
+
+    assert edited == replace(
+        complete,
+        description=None,
+        timing="at noon",
+        updated_at=complete.updated_at + timedelta(minutes=1),
+    )
+    assert await supplements.get(magnesium.id) == edited
+
+
+async def test_a_new_dose_starts_today_and_keeps_the_previous_one(
+    supplements: SupplementService, clock: FakeClock
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    clock.advance(10 * DAY)
+
+    edited = await supplements.update(ALICE, magnesium.id, days_per_week=3)
+
+    today = clock.today()
+    assert edited.doses == (
+        Dose(today - 10 * DAY, Decimal(2), intakes_per_day=2, days_per_week=7),
+        Dose(today, Decimal(2), intakes_per_day=2, days_per_week=3),
+    )
+    assert edited.dose == edited.doses[-1]
+
+
+async def test_changing_the_dose_again_on_the_same_day_replaces_it(
+    supplements: SupplementService, clock: FakeClock
+) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    corrected = await supplements.update(ALICE, magnesium.id, dose_amount=Decimal(1))
+    clock.advance(DAY)
+    await supplements.update(ALICE, magnesium.id, dose_amount=Decimal(3))
+    edited = await supplements.update(ALICE, magnesium.id, dose_amount=Decimal(4))
+
+    assert [dose.amount for dose in corrected.doses] == [1]
+    assert [dose.amount for dose in edited.doses] == [1, 4]
+
+
+async def test_editing_something_else_does_not_touch_the_doses(
+    supplements: SupplementService, clock: FakeClock
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    clock.advance(DAY)
+
+    edited = await supplements.update(ALICE, magnesium.id, name="Zinc", dose_amount=Decimal("2.0"))
+
+    assert edited.doses == magnesium.doses
+
+
+async def test_changing_the_unit_erases_the_previous_doses(
+    supplements: SupplementService, clock: FakeClock
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    clock.advance(DAY)
+    await supplements.update(ALICE, magnesium.id, dose_amount=Decimal(3))
+    clock.advance(DAY)
+
+    edited = await supplements.update(ALICE, magnesium.id, dose_unit=DoseUnit.GRAM)
+
+    assert edited.dose_unit == DoseUnit.GRAM
+    assert edited.doses == (Dose(clock.today(), Decimal(3), intakes_per_day=2, days_per_week=7),)
+
+
+@pytest.mark.parametrize("stranger", [BOB, ADMIN], ids=["user", "admin"])
+async def test_nobody_changes_the_supplement_of_someone_else(
+    supplements: SupplementService,
+    work: InMemoryUnitOfWork,
+    storage: InMemoryImageStorage,
+    stranger: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    await supplements.replace_image(ALICE, magnesium.id, b"photo")
+    before = dict(work.saved_supplements), dict(storage.images)
+
+    async def upload(key: str, content: bytes) -> None:
+        pytest.fail("the image of a stranger was sent to the storage")
+
+    monkeypatch.setattr(storage, "upload", upload)
+    with pytest.raises(ForbiddenError):
+        await supplements.update(stranger, magnesium.id, name="Hacked")
+    with pytest.raises(ForbiddenError):
+        await supplements.replace_image(stranger, magnesium.id, b"another photo")
+    with pytest.raises(ForbiddenError):
+        await supplements.delete_image(stranger, magnesium.id)
+
+    assert (work.saved_supplements, storage.images) == before
+
+
+async def test_only_the_owner_and_an_admin_can_delete_a_supplement(
+    supplements: SupplementService, work: InMemoryUnitOfWork, storage: InMemoryImageStorage
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    zinc = await add_magnesium(supplements)
+    creatine = await add_magnesium(supplements)
+    for each in (magnesium, zinc, creatine):
+        await supplements.replace_image(ALICE, each.id, b"photo")
+
+    with pytest.raises(ForbiddenError):
+        await supplements.delete(BOB, magnesium.id)
+    assert len(storage.images) == 3
+    await supplements.delete(ALICE, magnesium.id)
+    await supplements.delete(ADMIN, zinc.id)
+
+    assert set(work.saved_supplements) == {creatine.id}
+    [image] = storage.images
+    assert image.startswith(supplement_prefix(ALICE.id, creatine.id))
+
+
+async def test_nothing_is_deleted_if_the_storage_does_not_answer(
+    supplements: SupplementService,
+    work: InMemoryUnitOfWork,
+    storage: InMemoryImageStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    async def fail(prefix: str) -> None:
+        raise ConnectionError("storage unreachable")
+
+    monkeypatch.setattr(storage, "delete_prefix", fail)
+    with pytest.raises(ConnectionError):
+        await supplements.delete(ALICE, magnesium.id)
+
+    assert set(work.saved_supplements) == {magnesium.id}
+
+
+async def test_replacing_then_removing_the_image(
+    supplements: SupplementService, storage: InMemoryImageStorage
+) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    first = await supplements.replace_image(ALICE, magnesium.id, b"first")
+    second = await supplements.replace_image(ALICE, magnesium.id, b"second")
+
+    assert first != second
+    assert second.startswith(ImageSlot.supplement(ALICE.id, magnesium.id).prefix)
+    assert storage.images == {second: b"second, 1200 px"}
+    assert (await supplements.get(magnesium.id)).image_key == second
+
+    await supplements.delete_image(ALICE, magnesium.id)
+    await supplements.delete_image(ALICE, magnesium.id)
+
+    assert storage.images == {}
+    assert (await supplements.get(magnesium.id)).image_key is None
+
+
+async def test_a_supplement_deleted_during_an_upload_leaves_no_image(
+    supplements: SupplementService,
+    work: InMemoryUnitOfWork,
+    storage: InMemoryImageStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    upload = storage.upload
+
+    async def upload_while_it_is_deleted(key: str, content: bytes) -> None:
+        await supplements.delete(ALICE, magnesium.id)
+        await upload(key, content)
+
+    monkeypatch.setattr(storage, "upload", upload_while_it_is_deleted)
+    with pytest.raises(NotFoundError):
+        await supplements.replace_image(ALICE, magnesium.id, b"photo")
+
+    assert (work.saved_supplements, storage.images) == ({}, {})
+
+
+async def test_a_deleted_account_cannot_add_a_supplement(
+    supplements: SupplementService, work: InMemoryUnitOfWork
+) -> None:
+    del work.saved_users[ALICE.id]
+
+    with pytest.raises(NotFoundError, match="User not found"):
+        await add_magnesium(supplements)
+
+    assert work.saved_supplements == {}
+
+
+async def test_the_program_of_a_user(supplements: SupplementService) -> None:
+    magnesium = await add_magnesium(supplements)
+    zinc = await add_magnesium(supplements)
+    await add_magnesium(supplements, BOB)
+    edited = await supplements.update(ALICE, magnesium.id, name="Magnesium bisglycinate")
+
+    assert await supplements.of_user(ALICE.id) == [edited, zinc]
+    assert await supplements.of_user(ADMIN.id) == []
+    with pytest.raises(NotFoundError, match="User not found"):
+        await supplements.of_user(uuid4())
+
+
+async def test_a_supplement_that_does_not_exist(supplements: SupplementService) -> None:
+    for attempt in (
+        supplements.get(uuid4()),
+        supplements.update(ALICE, uuid4(), name="Zinc"),
+        supplements.delete(ALICE, uuid4()),
+        supplements.replace_image(ALICE, uuid4(), b"photo"),
+        supplements.delete_image(ALICE, uuid4()),
+    ):
+        with pytest.raises(NotFoundError, match="Supplement not found"):
+            await attempt
+
+
+@pytest.mark.parametrize(
+    ("now", "today"),
+    [
+        (datetime(2027, 1, 15, 22, 59, tzinfo=UTC), date(2027, 1, 15)),
+        (datetime(2027, 1, 15, 23, 0, tzinfo=UTC), date(2027, 1, 16)),
+        (datetime(2027, 7, 15, 21, 59, tzinfo=UTC), date(2027, 7, 15)),
+        (datetime(2027, 7, 15, 22, 0, tzinfo=UTC), date(2027, 7, 16)),
+    ],
+)
+def test_today_is_the_date_in_france(clock: FakeClock, now: datetime, today: date) -> None:
+    clock.advance(now - clock.now())
+
+    assert clock.today() == today
