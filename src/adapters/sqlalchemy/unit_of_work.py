@@ -2,6 +2,7 @@ from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.adapters.sqlalchemy.notification_repository import SqlAlchemyNotificationRepository
 from src.adapters.sqlalchemy.refresh_token_repository import SqlAlchemyRefreshTokenRepository
 from src.adapters.sqlalchemy.restock_repository import SqlAlchemyRestockRepository
 from src.adapters.sqlalchemy.supplement_repository import SqlAlchemySupplementRepository
@@ -19,6 +20,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.refresh_tokens = SqlAlchemyRefreshTokenRepository(self._session)
         self.supplements = SqlAlchemySupplementRepository(self._session)
         self.restocks = SqlAlchemyRestockRepository(self._session)
+        self.notifications = SqlAlchemyNotificationRepository(self._session)
         return self
 
     async def __aexit__(self, *error: object) -> None:

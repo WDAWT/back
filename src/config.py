@@ -27,6 +27,9 @@ class Settings(BaseSettings):
     s3_access_key_id: SecretStr
     s3_secret_access_key: SecretStr
 
+    # In France.
+    restock_reminders_hour: int = Field(default=8, ge=0, le=23)
+
     @field_validator("cors_origins", mode="before")
     @classmethod
     def split_origins(cls, value: object) -> object:

@@ -1,8 +1,8 @@
-"""What the routes ask for in their parameters: the services, and the user who is calling."""
+"""What the routes ask for in their parameters: services, the user who is calling, a page."""
 
 from typing import Annotated
 
-from fastapi import Depends, Request
+from fastapi import Depends, Query, Request
 from fastapi.security import OAuth2PasswordBearer
 
 from src.container import Container
@@ -43,3 +43,7 @@ async def get_admin(user: CurrentUser) -> User:
 
 
 Admin = Annotated[User, Depends(get_admin)]
+
+Limit = Annotated[int, Query(ge=1, le=100, description="Number of items to return")]
+# PostgreSQL refuses the numbers it cannot store: without a maximum, they would be an error 500.
+Offset = Annotated[int, Query(ge=0, le=1_000_000, description="Number of items to skip")]

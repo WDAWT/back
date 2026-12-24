@@ -1,6 +1,7 @@
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, select, update
 
 from src.adapters.sqlalchemy.models import RestockRow, SupplementRow
 from src.adapters.sqlalchemy.repository import SqlAlchemyRepository
@@ -18,6 +19,17 @@ class SqlAlchemyRestockRepository(SqlAlchemyRepository[Restock, RestockRow], Res
     async def of_owner(self, owner_id: UUID) -> list[Restock]:
         supplements = select(SupplementRow.id).where(SupplementRow.owner_id == owner_id)
         return await self._read(RestockRow.supplement_id.in_(supplements))
+
+    async def mark_reminded(self, restock_id: UUID, now: datetime) -> bool:
+        # Checks and writes in one statement. A second server waits for the first one to commit,
+        # then sees that the reminder exists.
+        marked = await self._session.scalar(
+            update(RestockRow)
+            .where(RestockRow.id == restock_id, RestockRow.reminded_at.is_(None))
+            .values(reminded_at=now)
+            .returning(RestockRow.id)
+        )
+        return marked is not None
 
     async def _read(self, condition: ColumnElement[bool]) -> list[Restock]:
         rows = await self._session.scalars(

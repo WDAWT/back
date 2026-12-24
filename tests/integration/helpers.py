@@ -2,6 +2,7 @@ import asyncio
 import io
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import timedelta
 from typing import Any
 
 import boto3
@@ -12,6 +13,7 @@ from pydantic import SecretStr
 from sqlalchemy import NullPool, make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
 
+from src.adapters.system_clock import SystemClock
 from src.config import Settings
 from src.container import Container
 from src.entrypoints.api.app import create_app
@@ -48,6 +50,30 @@ async def add_supplement(
     assert response.status_code == 201, response.text
     supplement: dict[str, Any] = response.json()
     return supplement
+
+
+def ago(days: int) -> str:
+    """A date as the API writes it. A negative number gives a date to come."""
+    return str(SystemClock().today() - timedelta(days=days))
+
+
+def restocks_of(supplement: dict[str, Any]) -> str:
+    return f"/api/v1/supplements/{supplement['id']}/restocks"
+
+
+async def buy(
+    client: httpx.AsyncClient,
+    owner: Headers,
+    supplement: dict[str, Any],
+    purchased_on: str,
+    quantity: float = 120,
+) -> dict[str, Any]:
+    body = {"purchased_on": purchased_on, "quantity": quantity}
+    response = await client.post(restocks_of(supplement), json=body, headers=owner)
+    assert response.status_code == 201, response.text
+    restock: dict[str, Any] = response.json()
+    assert restock == body | {"id": restock["id"]}
+    return restock
 
 
 def a_photo() -> bytes:

@@ -28,6 +28,8 @@ The tables and the run-out calculation are described in [Database](database.md).
 
 `src/main.py` loads the settings, builds the container and passes it to `create_app`. Building the container opens no connection. Apart from `src/main.py`, only the migrations and the commands of `src/entrypoints/cli` read the environment. Tests call `create_app` with their own container.
 
+The API also starts the daily job of `src/entrypoints/scheduler`, and stops it when it stops itself.
+
 ## Transactions
 
 A use case opens one unit of work, and everything it writes is saved together:
@@ -41,6 +43,8 @@ async with self._unit_of_work() as work:
 Leaving the block without `commit`, because of an error or an oversight, saves nothing.
 
 To change something, a use case first reads it with `lock`. A simultaneous change waits for the end of this transaction, then starts from its result, so neither overwrites the other. `lock` raises `NotFoundError` if the row does not exist, or not any more.
+
+To lock several rows, start with the user, then the supplement, then the restock. PostgreSQL follows the same order when it deletes an account and everything that depends on it. In another order, two transactions could wait for each other, and one of them would fail.
 
 The repositories are attributes of the unit of work and share its transaction. They inherit from `SqlAlchemyRepository`, which provides `get`, `lock`, `add`, `update` and `delete`, and only describe how an entity becomes a row and back. `conflicts` gives the business error to raise when a unique constraint is broken. Use cases do not check before writing: two simultaneous requests would both find the e-mail address free.
 
@@ -120,7 +124,7 @@ Two schemas describe a user: `PublicProfile` for everyone, and `MyProfile` for i
 
 The user that `CurrentUser` gives to a route was read before the use case started. It only tells who is calling: a use case that changes it reads it again with `lock`.
 
-A list that can grow long is sent in pages: the route takes `limit` and `offset`, and answers with `items` and `total`. Sort it by something unique, otherwise two pages could show the same row.
+A list that can grow long is sent in pages: the route takes a `Limit` and an `Offset`, declared in `deps.py`, and answers with `items` and `total`. Sort it by something unique, otherwise two pages could show the same row.
 
 ## Supplements
 
@@ -137,6 +141,18 @@ A user records each purchase as a restock. `estimate_stock` then gives what is l
 Only the owner sees any of this: an admin does not. `MySupplement` adds the stock and the run-out date to the public fields, and only `GET /users/me/supplements` returns it.
 
 Recording a purchase locks its supplement, and so does changing the unit. Of two simultaneous requests, the second one therefore sees the first, and no quantity is ever read in another unit than its own.
+
+## Reminders and notifications
+
+Every day, APScheduler calls `ReminderService.run`, which goes through the supplements of the users who want to be warned. When one runs out in 7 days or less, a single transaction creates the notification and marks the restock entered last. If the server was down on the first of these days, the next run therefore catches up.
+
+A restock is only marked once. Running the job twice, or on two servers at the same time, creates one notification, and a deleted notification does not come back.
+
+Each supplement has its own transaction, so a problem with one does not deprive the others of their reminder.
+
+An admin can start the same job with `POST /admin/jobs/restock-reminders`. The answer only gives the number of notifications created, because an admin does not see those of others.
+
+The text of a notification never changes. Its purchase link and its affiliate code are read from the supplement each time, so they are up to date.
 
 ## Images
 

@@ -1,4 +1,5 @@
 from abc import ABC, abstractmethod
+from datetime import datetime
 from uuid import UUID
 
 from src.domain.model.restock import Restock
@@ -19,6 +20,13 @@ class RestockRepository(ABC):
 
     @abstractmethod
     async def add(self, restock: Restock) -> None: ...
+
+    @abstractmethod
+    async def mark_reminded(self, restock_id: UUID, now: datetime) -> bool:
+        """Returns False if its reminder already exists, or if it has just been deleted.
+
+        When two servers run the daily job together, only one of them gets True.
+        """
 
     @abstractmethod
     async def delete(self, restock_id: UUID) -> None: ...

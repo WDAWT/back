@@ -3,7 +3,7 @@ from uuid import UUID
 from sqlalchemy import ColumnElement, select
 from sqlalchemy.orm import joinedload
 
-from src.adapters.sqlalchemy.models import DoseRow, SupplementRow
+from src.adapters.sqlalchemy.models import DoseRow, SupplementRow, UserRow
 from src.adapters.sqlalchemy.repository import SqlAlchemyRepository
 from src.domain.model.supplement import Dose, DoseUnit, Supplement
 from src.domain.ports.supplement_repository import SupplementRepository
@@ -21,6 +21,10 @@ class SqlAlchemySupplementRepository(
 
     async def of_owner(self, owner_id: UUID) -> list[Supplement]:
         return await self._read(SupplementRow.owner_id == owner_id)
+
+    async def with_reminders(self) -> list[Supplement]:
+        owners = select(UserRow.id).where(UserRow.restock_reminders_enabled)
+        return await self._read(SupplementRow.owner_id.in_(owners))
 
     async def _read(self, condition: ColumnElement[bool]) -> list[Supplement]:
         # In a single query. With a second one for the doses, a change saved between the two would

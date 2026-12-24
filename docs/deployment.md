@@ -70,6 +70,7 @@ The API checks them when it starts. If one is missing or invalid, it stops and n
 | `S3_BUCKET` | | Name of the bucket |
 | `S3_ACCESS_KEY_ID` | yes | |
 | `S3_SECRET_ACCESS_KEY` | yes | |
+| `RESTOCK_REMINDERS_HOUR` | | Hour at which the restock reminders are created every day, in France: `8` by default |
 | `FORWARDED_ALLOW_IPS` | | `*` if the API can only be reached through the ingress. It then trusts the `X-Forwarded-*` headers, which hold the client's address and `https`. |
 
 The image already contains its version: do not set `APP_VERSION`.
@@ -143,6 +144,10 @@ Argo CD deploys the waves in order and waits until each one is healthy, so one A
 Put nothing after the API, neither a later wave nor a `PostSync` hook: Argo CD would wait until the API is healthy, and a broken version would block the deployment of its fix.
 
 To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
+
+## Daily job
+
+The API creates the restock reminders by itself, so there is no `CronJob` to write. Several pods can do it at the same time: a reminder is never created twice. If no pod is running at that hour, the next day catches up.
 
 ## First admin
 

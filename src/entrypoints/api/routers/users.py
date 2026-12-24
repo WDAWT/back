@@ -1,10 +1,9 @@
 from http import HTTPStatus
-from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter
 
-from src.entrypoints.api.deps import Admin, CurrentUser, Services
+from src.entrypoints.api.deps import Admin, CurrentUser, Limit, Offset, Services
 from src.entrypoints.api.errors import ErrorResponse
 from src.entrypoints.api.schemas.auth import ChangePasswordRequest, TokensResponse
 from src.entrypoints.api.schemas.image import ImageResponse
@@ -22,12 +21,7 @@ ERROR = {"model": ErrorResponse}
 
 
 @router.get("", summary="Browse the users")
-async def browse_users(
-    services: Services,
-    limit: Annotated[int, Query(ge=1, le=100, description="Number of users to return")] = 20,
-    # PostgreSQL refuses the numbers it cannot store: without a maximum, they would be an error 500.
-    offset: Annotated[int, Query(ge=0, le=1_000_000, description="Number of users to skip")] = 0,
-) -> UsersPage:
+async def browse_users(services: Services, limit: Limit = 20, offset: Offset = 0) -> UsersPage:
     """Sorted by username."""
     page = await services.users.browse(limit, offset)
     return UsersPage(

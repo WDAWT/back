@@ -17,6 +17,10 @@ class SupplementRepository(ABC):
         """From the first added to the last."""
 
     @abstractmethod
+    async def with_reminders(self) -> list[Supplement]:
+        """Those of every user who wants to be warned before running out."""
+
+    @abstractmethod
     async def add(self, supplement: Supplement) -> None: ...
 
     @abstractmethod
