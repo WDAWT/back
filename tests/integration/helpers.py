@@ -12,10 +12,25 @@ from src.config import Settings
 from src.container import Container
 from src.entrypoints.api.app import create_app
 
+PASSWORD = "a long password"
+
 
 def api_client(container: Container) -> httpx.AsyncClient:
     transport = httpx.ASGITransport(app=create_app(container))
     return httpx.AsyncClient(transport=transport, base_url="http://test")
+
+
+async def register(client: httpx.AsyncClient, username: str = "Alice") -> dict[str, str]:
+    """Creates an account and returns its tokens."""
+    account = {"email": f"{username}@example.com", "username": username, "password": PASSWORD}
+    response = await client.post("/api/v1/auth/register", json=account)
+    assert response.status_code == 201, response.text
+    tokens: dict[str, str] = response.json()
+    return tokens
+
+
+def bearer(tokens: dict[str, str]) -> dict[str, str]:
+    return {"Authorization": f"Bearer {tokens['access_token']}"}
 
 
 def with_database(settings: Settings, url: str) -> Settings:

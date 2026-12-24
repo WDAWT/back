@@ -2,6 +2,8 @@ from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.adapters.sqlalchemy.refresh_token_repository import SqlAlchemyRefreshTokenRepository
+from src.adapters.sqlalchemy.user_repository import SqlAlchemyUserRepository
 from src.domain.ports.unit_of_work import UnitOfWork
 
 
@@ -11,7 +13,8 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
 
     async def __aenter__(self) -> Self:
         self._session = self._sessions()
-        # The repositories are created here, lot by lot, with this session.
+        self.users = SqlAlchemyUserRepository(self._session)
+        self.refresh_tokens = SqlAlchemyRefreshTokenRepository(self._session)
         return self
 
     async def __aexit__(self, *error: object) -> None:

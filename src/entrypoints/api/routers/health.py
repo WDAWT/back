@@ -1,9 +1,10 @@
 from http import HTTPStatus
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
+from src.entrypoints.api.deps import Services
 from src.entrypoints.api.errors import ErrorResponse
 
 router = APIRouter(prefix="/health", tags=["health"])
@@ -19,8 +20,8 @@ class ReadyResponse(BaseModel):
 
 
 @router.get("/live", summary="The process is running")
-async def live(request: Request) -> LiveResponse:
-    return LiveResponse(version=request.app.state.container.settings.app_version)
+async def live(services: Services) -> LiveResponse:
+    return LiveResponse(version=services.settings.app_version)
 
 
 @router.get(
@@ -33,8 +34,8 @@ async def live(request: Request) -> LiveResponse:
         }
     },
 )
-async def ready(request: Request) -> ReadyResponse:
-    problem = await request.app.state.container.database.problem()
+async def ready(services: Services) -> ReadyResponse:
+    problem = await services.database.problem()
     if problem:
         raise HTTPException(HTTPStatus.SERVICE_UNAVAILABLE, problem)
     return ReadyResponse()
