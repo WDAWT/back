@@ -423,3 +423,23 @@ async def test_nobody_sees_half_of_a_change(
     await asyncio.gather(edit_then_delete(), read(), read(), read())
 
     assert seen == {grams, capsules}
+
+
+async def test_deleting_an_account_deletes_its_program(
+    client: httpx.AsyncClient, anonymous: httpx.AsyncClient, alice: Headers, bob: Headers
+) -> None:
+    deleted, kept = await add(client, alice), await add(client, bob)
+    images = [
+        (await client.put(f"{path(supplement)}/image", content=a_photo(), headers=owner)).json()
+        for supplement, owner in ((deleted, alice), (kept, bob))
+    ]
+
+    assert (await client.delete(f"{API}/users/me", headers=alice)).status_code == 204
+
+    assert (await client.get(path(deleted))).status_code == 404
+    program = await client.get(f"{API}/users/{deleted['owner_id']}/supplements")
+    assert program.status_code == 404
+    assert is_gone(await anonymous.get(images[0]["url"]))
+    # Nothing changes for the others.
+    assert (await client.get(path(kept))).json()["image_url"] == images[1]["url"]
+    assert (await anonymous.get(images[1]["url"])).status_code == 200

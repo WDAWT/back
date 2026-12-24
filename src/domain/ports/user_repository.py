@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from uuid import UUID
 
+from src.domain.model.page import Page
 from src.domain.model.user import User
 
 
@@ -20,9 +21,17 @@ class UserRepository(ABC):
     async def get_by_email(self, email: str) -> User | None: ...
 
     @abstractmethod
+    async def page(self, limit: int, offset: int) -> Page[User]:
+        """At most `limit` users after skipping `offset`, sorted by username whatever the case."""
+
+    @abstractmethod
     async def add(self, user: User) -> None:
         """Raises `EmailTakenError` or `UsernameTakenError`, whatever the case of the username."""
 
     @abstractmethod
     async def update(self, user: User) -> None:
         """Only after `lock`. Raises the same errors as `add`."""
+
+    @abstractmethod
+    async def delete(self, user_id: UUID) -> None:
+        """Deletes everything that depends on the user too, except the images."""

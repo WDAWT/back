@@ -114,6 +114,14 @@ async def admins_only(admin: Admin, services: Services) -> ...: ...
 
 No route creates an admin: only the command `create-admin` does.
 
+## Profiles
+
+Two schemas describe a user: `PublicProfile` for everyone, and `MyProfile` for its owner only, with the e-mail address, the roles and the preferences. Neither inherits from the other, so a private field added later cannot reach the public one. A test checks the exact content of both.
+
+The user that `CurrentUser` gives to a route was read before the use case started. It only tells who is calling: a use case that changes it reads it again with `lock`.
+
+A list that can grow long is sent in pages: the route takes `limit` and `offset`, and answers with `items` and `total`. Sort it by something unique, otherwise two pages could show the same row.
+
 ## Supplements
 
 A supplement is read and written together with its doses, from the oldest to the current one. `Supplement.edited` applies a change and decides what becomes of the previous doses, as [Database](database.md#doses) describes. `Supplement.cleaned` checks every rule before saving, so nothing is checked again when reading.

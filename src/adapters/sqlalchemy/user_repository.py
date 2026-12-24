@@ -1,10 +1,11 @@
 from typing import ClassVar
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from src.adapters.sqlalchemy.models import UserRow
 from src.adapters.sqlalchemy.repository import SqlAlchemyRepository
 from src.domain.exceptions import EmailTakenError, UsernameTakenError
+from src.domain.model.page import Page
 from src.domain.model.user import Role, User
 from src.domain.ports.user_repository import UserRepository
 
@@ -20,6 +21,14 @@ class SqlAlchemyUserRepository(SqlAlchemyRepository[User, UserRow], UserReposito
     async def get_by_email(self, email: str) -> User | None:
         row = await self._session.scalar(select(UserRow).where(UserRow.email == email))
         return None if row is None else self._to_entity(row)
+
+    async def page(self, limit: int, offset: int) -> Page[User]:
+        # Two users cannot have the same lowercase name, so the order never changes between pages.
+        rows = await self._session.scalars(
+            select(UserRow).order_by(func.lower(UserRow.username)).limit(limit).offset(offset)
+        )
+        total = await self._session.execute(select(func.count()).select_from(UserRow))
+        return Page([self._to_entity(row) for row in rows], total.scalar_one())
 
     def _to_row(self, entity: User) -> UserRow:
         return UserRow(
