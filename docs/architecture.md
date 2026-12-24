@@ -114,6 +114,14 @@ async def admins_only(admin: Admin, services: Services) -> ...: ...
 
 No route creates an admin: only the command `create-admin` does.
 
+## Supplements
+
+A supplement is read and written together with its doses, from the oldest to the current one. `Supplement.edited` applies a change and decides what becomes of the previous doses, as [Database](database.md#doses) describes. `Supplement.cleaned` checks every rule before saving, so nothing is checked again when reading.
+
+Everyone can read a supplement. `SupplementResponse` holds what they see, and a test checks the exact list of its fields. The restocks, the stock and the reminders never go there.
+
+`Clock.today` gives the date in France, on which a new dose starts. The other dates and times are in UTC.
+
 ## Images
 
 Users and supplements each have a slot that holds one image (`ImageSlot`). `ImageService.replace` is the only way to fill it:
