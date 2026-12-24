@@ -40,7 +40,10 @@ uv run ruff format --check . && uv run ruff check .
 uv run mypy
 uv run lint-imports
 uv run pytest tests/unit --cov=src/domain --cov-fail-under=80
+uv run pytest tests/integration # needs the services: docker compose up -d --wait postgres storage
 ```
+
+Every pull request goes through the same checks, then builds, starts and scans the image on both architectures.
 
 ## Configuration
 
@@ -49,6 +52,8 @@ Every variable is described in [`.env.example`](.env.example) and validated at s
 ## Documentation
 
 - [Architecture](docs/architecture.md)
+- [Deployment](docs/deployment.md): everything needed to write the manifests
+- [GitHub settings](docs/github-settings.md) the delivery relies on
 - [Working rules](CLAUDE.md), for contributors and coding agents
 
 ## License

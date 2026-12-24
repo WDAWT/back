@@ -90,3 +90,6 @@ dev = [
     "pytest-randomly>=5.1.0",
     "ruff>=0.17.8",
 ]
+release = [
+    "git-cliff>=2.14.2",
+]

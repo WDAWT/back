@@ -1,0 +1,44 @@
+name: Publish dev image
+
+on:
+  push:
+    branches: [develop]
+
+# One at a time, so that the moving tag "dev" always ends on the latest commit.
+concurrency:
+  group: publish-dev
+
+permissions: {}
+
+jobs:
+  tag:
+    name: Tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Name the image after its commit
+        id: tag
+        shell: bash
+        run: |
+          # The date of the commit, not of the build: running an old workflow again
+          # must not produce a tag that Argo CD would take for the latest one.
+          date=$(TZ=UTC git log -1 --date=format-local:%Y%m%d%H%M%S --format=%cd)
+          echo "tag=dev-$date-${GITHUB_SHA::7}" >>"$GITHUB_OUTPUT"
+
+  image:
+    name: Image
+    needs: tag
+    permissions:
+      contents: read
+      packages: write
+    uses: $/.github/workflows/publish-image.yml
+    with:
+      version: ${{ needs.tag.outputs.tag }}
+      tags: ${{ needs.tag.outputs.tag }} dev
