@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 import pytest
 
 from src.config import ConfigurationError, load_settings
@@ -63,3 +66,13 @@ def test_the_example_file_is_complete(env: pytest.MonkeyPatch) -> None:
         env.delenv(name)
 
     assert load_settings(env_file=".env.example").app_env == "dev"
+
+
+def test_docker_compose_defaults_match_the_example_file() -> None:
+    compose = Path("docker-compose.yml").read_text(encoding="utf-8")
+    example = Path(".env.example").read_text(encoding="utf-8")
+
+    defaults = set(re.findall(r"\$\{(\w+):-([^}]*)\}", compose))
+
+    assert defaults
+    assert defaults <= set(re.findall(r"^(\w+)=(.*)$", example, re.MULTILINE))

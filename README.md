@@ -4,22 +4,34 @@
 
 This repository contains the API. The front end will live in its own repository.
 
-## Run it locally
+## Run it
 
-You need [uv](https://docs.astral.sh/uv/) and Docker.
+You need Docker.
 
 ```bash
-cp .env.example .env          # local values, no real secret
-docker compose up -d --wait   # PostgreSQL and S3 storage
+docker compose up
+```
+
+This builds the API from the branch you are on, and starts it with PostgreSQL and the S3 storage.
+
+- API documentation, where you can try every route: <http://localhost:8000/docs>
+- Health: <http://localhost:8000/health/live> and <http://localhost:8000/health/ready>
+- Storage console: <http://localhost:9001/rustfs/console/>, with the `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` of `.env.example`
+
+After switching to another branch, stop with Ctrl+C and run the same command again: the API is rebuilt every time. `docker compose down` removes the containers and keeps the data. Add `-v` to delete the data too.
+
+## Work on the code
+
+You also need [uv](https://docs.astral.sh/uv/). Keep the services in Docker and run the API on your machine, so that it reloads on every change:
+
+```bash
+cp .env.example .env
+docker compose up -d --wait postgres storage
 uv sync
 uv run uvicorn src.main:app --reload
 ```
 
-- API documentation: <http://localhost:8000/docs>
-- Health: <http://localhost:8000/health/live> and <http://localhost:8000/health/ready>
-- Storage console: <http://localhost:9001>, with the `S3_*` credentials of `.env`
-
-The API starts without the containers, but the features that need them will fail.
+If the `api` container is running, stop it first with `docker compose stop api`: both use port 8000.
 
 ## Check your changes
 

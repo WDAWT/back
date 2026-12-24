@@ -48,7 +48,7 @@ See `docs/architecture.md`. In short:
 | Moving tag, for manual use | `dev` | `latest` |
 | Git tag and release with changelog | no | yes, `v0.1.0` |
 
-The image is `ghcr.io/wdawt/back`, for `linux/amd64` and `linux/arm64`. The cluster runs on arm64. Argo CD deploys new tags automatically, so migrations run in a `PreSync` job. Locally, use the `dev` context with `.env` and `docker-compose.yml`.
+The image is `ghcr.io/wdawt/back`, for `linux/amd64` and `linux/arm64`. The cluster runs on arm64. Argo CD deploys new tags automatically, so migrations run in a `PreSync` job. Locally, `docker compose up` rebuilds the API from the current branch and starts it with its services, in the `dev` context. The defaults come from `.env.example`, and a `.env` file overrides them.
 
 1. Branch from `develop`, for example `feat/5-supplements`.
 2. Open a pull request to `develop` and fix it until the CI is green.
@@ -63,6 +63,7 @@ Pull request titles follow Conventional Commits: with the squash, the title beco
 
 - One feature per pull request, with its code, tests and documentation. Follow CRUD and keep features independent.
 - **Unit tests** cover domain rules, edge cases and errors, with in-memory fakes. **Integration tests** cover each endpoint on real services, including refusals (401, 403, 404, 422).
+- `docker compose up` is always enough to run the current branch: this is how the maintainer tests a feature. When a lot needs one more step, such as a migration or a bucket, add it as a service. Every new variable gets a working local value in `.env.example`.
 - Tests pass in any order. Coverage of `src/domain` stays above 80%, and the CI blocks below.
 - The description of a pull request explains what changes, how to test it by hand and what was checked. It contains `Closes #N` for each finished issue. It also lists what to do before merging, such as a new environment variable.
 - Code, commits, issues, pull requests and documentation are in English. Answers to the maintainer and notifications sent to users are in French.

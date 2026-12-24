@@ -55,4 +55,4 @@ Tests run in random order (`pytest-randomly`), so they cannot depend on each oth
 
 ## Container image
 
-The final stage contains the virtual environment, `src` and `migrations`, without development dependencies. It runs as UID 10001 and works with a read-only filesystem. The CI passes the version through the `APP_VERSION` build argument.
+The final stage contains the virtual environment, `src` and `migrations`, without development dependencies. It runs as UID 10001 and works with a read-only filesystem. The CI passes the version through the `APP_VERSION` build argument. `docker compose up` runs this same image, with a read-only filesystem too.
