@@ -1,0 +1,86 @@
+# Publishes a release after each merge into main.
+# Started by hand, it is a dry run: it shows the version and the changelog, and publishes nothing.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: release-${{ github.event_name }}
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  prepare:
+    name: Version and changelog
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      version: ${{ steps.release.outputs.version }}
+      notes: ${{ steps.release.outputs.notes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: 0.14.0
+          enable-cache: false
+      - name: Compute the version and the changelog
+        id: release
+        run: |
+          .github/tools/prepare-release.sh "$RUNNER_TEMP/release"
+          tag=$(<"$RUNNER_TEMP/release/version")
+          end=$(openssl rand -hex 16)
+          {
+            echo "tag=$tag"
+            echo "version=${tag#v}"
+            echo "notes<<$end"
+            cat "$RUNNER_TEMP/release/notes.md"
+            echo "$end"
+          } >>"$GITHUB_OUTPUT"
+          {
+            echo "# $tag"
+            [[ $GITHUB_EVENT_NAME == push ]] || echo "Dry run: nothing is published."
+            echo
+            cat "$RUNNER_TEMP/release/notes.md"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+  image:
+    name: Image
+    needs: prepare
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      packages: write
+    uses: $/.github/workflows/publish-image.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+      tags: ${{ needs.prepare.outputs.version }} latest
+
+  release:
+    name: Tag and release
+    # After the image, so that a release never points to a missing one.
+    needs: [prepare, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Create the tag and the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
+        run: gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --notes "$NOTES"

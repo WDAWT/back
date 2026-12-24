@@ -57,7 +57,9 @@ The image is `ghcr.io/wdawt/back`, for `linux/amd64` and `linux/arm64`. The clus
 
 For a release, open a pull request from `develop` to `main`. The maintainer merges it with a merge commit.
 
-Pull request titles follow Conventional Commits: with the squash, the title becomes the commit message, from which the version and the changelog are computed. `feat` bumps the minor version, everything else the patch version. In 0.x, a breaking change bumps the minor version. The CI commits nothing: the Git tag is the only source of truth.
+Pull request titles follow Conventional Commits: with the squash, the title becomes the commit message, from which the version and the changelog are computed. `feat` bumps the minor version, everything else the patch version. In 0.x, a breaking change bumps the minor version. The CI commits nothing: the Git tag is the only source of truth. To see the next version and its changelog without publishing anything, run the `Release` workflow by hand.
+
+In the workflows, reference every action by its full commit SHA and every tool image by its digest, give each job the minimum permissions, and pass text written by users, such as a title, through environment variables. `docs/deployment.md` and `docs/github-settings.md` hold the rest.
 
 ## Way of working
 

@@ -1,0 +1,38 @@
+# Version and changelog of the releases, computed by git-cliff from the Conventional Commits.
+
+[changelog]
+trim = true
+body = """
+{%- for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {% if commit.breaking %}**Breaking:** {% endif %}{{ commit.message | upper_first }}
+{%- if "/pull/" not in commit.message %} \
+([{{ commit.id | truncate(length=7, end="") }}](https://github.com/WDAWT/back/commit/{{ commit.id }}))
+{%- endif %}
+{%- endfor %}
+{% endfor %}
+"""
+
+[git]
+conventional_commits = true
+# Skips the merge commits.
+filter_unconventional = true
+sort_commits = "oldest"
+tag_pattern = "^v[0-9]+\\.[0-9]+\\.[0-9]+$"
+# A squash ends its message with the number of the pull request: "feat: add supplements (#12)".
+commit_preprocessors = [
+    { pattern = '\(#(\d+)\)', replace = "([#${1}](https://github.com/WDAWT/back/pull/${1}))" },
+]
+# The comments only sort the groups; the template removes them.
+commit_parsers = [
+    { message = "^feat", group = "<!-- 1 -->Features" },
+    { message = "^fix", group = "<!-- 2 -->Fixes" },
+    { message = ".*", group = "<!-- 3 -->Other changes" },
+]
+
+[bump]
+initial_tag = "v0.1.0"
+features_always_bump_minor = true
+# While the version is 0.x, a breaking change bumps the minor version.
+breaking_always_bump_major = false
