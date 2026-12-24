@@ -145,7 +145,7 @@ The history of the doses of a supplement. Changing the dose adds a row, so that 
 
 - The current dose is the latest one. It is the only one the API shows.
 - A supplement always has at least one dose, created with it. The first one also applies to the days before it, for a purchase made earlier.
-- A new dose applies from today, or from an earlier day given by the user. It replaces the doses that start on that day or later, so a mistake can be corrected and there is one dose per day at most.
+- A new dose always starts today. Changing it again on the same day replaces it, so there is one dose per day at most. A mistake corrected on a later day still counts for the days in between.
 - The unit cannot change once a restock exists. Before that, changing it erases the previous doses, which were counted in the old unit.
 
 ### `restocks`
@@ -199,4 +199,5 @@ The reminder concerns the restock entered last. Entering a forgotten purchase mo
 - **`varchar` with a `CHECK` instead of an `ENUM` type** for units and roles: adding or removing a value is a simple change of constraint.
 - **`numeric` instead of a floating-point number** for quantities: 0.1 + 0.2 is exactly 0.3, so the run-out date is never off by one day.
 - **A separate table for doses** instead of three columns in `supplements`: applying the current dose to the whole stock would announce April 11 instead of March 21 in the last example, and the reminder would come two weeks after the end.
+- **The stock left is added to each purchase** instead of counting only the last one: whoever buys at the reminder still has a week of stock. Forgetting it each time would add up, and at the sixth reminder 42 days would really be left instead of 7.
 - **`supplement_id` is optional in `notifications`**, so that later versions can send other kinds of notifications.
