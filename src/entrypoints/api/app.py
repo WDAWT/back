@@ -6,7 +6,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src.container import Container
 from src.entrypoints.api.errors import ErrorResponse, register_error_handlers
-from src.entrypoints.api.routers import auth, health, supplements, users
+from src.entrypoints.api.routers import auth, health, restocks, supplements, users
 
 API_PREFIX = "/api/v1"
 
@@ -42,5 +42,6 @@ def create_app(container: Container) -> FastAPI:
     api.include_router(auth.router)
     api.include_router(users.router)
     api.include_router(supplements.router)
+    api.include_router(restocks.router)
     app.include_router(api)
     return app

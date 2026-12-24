@@ -37,6 +37,10 @@ class Dose:
     intakes_per_day: int
     days_per_week: int
 
+    @property
+    def per_week(self) -> Decimal:
+        return self.amount * self.intakes_per_day * self.days_per_week
+
 
 class SupplementChanges(TypedDict, total=False):
     """What the owner edits. A missing field stays as it is, and `None` clears it."""
@@ -122,9 +126,13 @@ class Supplement:
         return (*(dose for dose in self.doses if dose.starts_on != new.starts_on), new)
 
 
+def is_storable(quantity: Decimal) -> bool:
+    """Otherwise the database would refuse it, or round it without a word."""
+    return 0 < quantity <= MAX_QUANTITY and quantity == round(quantity, 3)
+
+
 def _check_dose(dose: Dose) -> None:
-    amount = dose.amount
-    if not 0 < amount <= MAX_QUANTITY or amount != round(amount, 3):
+    if not is_storable(dose.amount):
         raise InvalidDoseError(
             f"The dose must be more than 0 and at most {MAX_QUANTITY}, with 3 decimals at most."
         )

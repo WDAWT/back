@@ -130,6 +130,14 @@ Everyone can read a supplement. `SupplementResponse` holds what they see, and a 
 
 `Clock.today` gives the date in France, on which a new dose starts. The other dates and times are in UTC.
 
+## Restocks and stock
+
+A user records each purchase as a restock. `estimate_stock` then gives what is left and the run-out date. It is a pure function: it receives the doses, the restocks and today's date, and follows the rule described in [Database](database.md#run-out-date). `RestockService.program` calls it at each read, because nothing of its result is stored.
+
+Only the owner sees any of this: an admin does not. `MySupplement` adds the stock and the run-out date to the public fields, and only `GET /users/me/supplements` returns it.
+
+Recording a purchase locks its supplement, and so does changing the unit. Of two simultaneous requests, the second one therefore sees the first, and no quantity is ever read in another unit than its own.
+
 ## Images
 
 Users and supplements each have a slot that holds one image (`ImageSlot`). `ImageService.replace` is the only way to fill it:

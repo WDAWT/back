@@ -1,9 +1,11 @@
+from datetime import date
 from decimal import Decimal
 from typing import Self
 from uuid import UUID
 
 from pydantic import MISSING, BaseModel, ConfigDict, Field
 
+from src.domain.model.stock import Stock
 from src.domain.model.supplement import EVERY_DAY, DoseUnit, Supplement
 from src.domain.services.images import ImageService
 from src.entrypoints.api.schemas.base import RequestBody
@@ -96,4 +98,23 @@ class SupplementResponse(BaseModel):
             intakes_per_day=supplement.dose.intakes_per_day,
             days_per_week=supplement.dose.days_per_week,
             timing=supplement.timing,
+        )
+
+
+class MySupplement(SupplementResponse):
+    """Only for its owner."""
+
+    estimated_stock: float | None = Field(
+        description="What should be left today, in `dose_unit`. `null` until a first purchase."
+    )
+    runs_out_on: date | None = Field(
+        description="First day without enough left, possibly past. `null` until a first purchase."
+    )
+
+    @classmethod
+    def with_stock(cls, supplement: Supplement, stock: Stock | None, images: ImageService) -> Self:
+        return cls(
+            **SupplementResponse.of(supplement, images).model_dump(),
+            estimated_stock=None if stock is None else float(stock.left),
+            runs_out_on=None if stock is None else stock.runs_out_on,
         )

@@ -9,6 +9,7 @@ from src.entrypoints.api.schemas.image import ImageResponse
 from src.entrypoints.api.schemas.supplement import (
     CreateSupplementRequest,
     EditSupplementRequest,
+    MySupplement,
     SupplementResponse,
 )
 from src.entrypoints.api.uploads import IMAGE_BODY, UploadedImage
@@ -16,6 +17,20 @@ from src.entrypoints.api.uploads import IMAGE_BODY, UploadedImage
 router = APIRouter(tags=["supplements"])
 
 ERROR = {"model": ErrorResponse}
+
+
+# Before /users/{user_id}/supplements, which would take "me" for an identifier.
+@router.get(
+    "/users/me/supplements",
+    summary="Read your own program, with what you have left",
+    responses={401: ERROR},
+)
+async def read_my_program(user: CurrentUser, services: Services) -> list[MySupplement]:
+    """From the first added to the last. Only you can see the stock and the run-out dates."""
+    program = await services.restocks.program(user)
+    return [
+        MySupplement.with_stock(supplement, stock, services.images) for supplement, stock in program
+    ]
 
 
 @router.get(
@@ -49,14 +64,15 @@ async def create_supplement(
 @router.patch(
     "/supplements/{supplement_id}",
     summary="Edit one of your supplements",
-    responses={401: ERROR, 403: ERROR, 404: ERROR},
+    responses={401: ERROR, 403: ERROR, 404: ERROR, 409: ERROR},
 )
 async def edit_supplement(
     supplement_id: UUID, body: EditSupplementRequest, user: CurrentUser, services: Services
 ) -> SupplementResponse:
     """Send only what changes. `null` clears an optional field.
 
-    A new dose applies from today: the days already past keep the previous one.
+    A new dose applies from today: the days already past keep the previous one. The unit cannot
+    change once you have recorded a purchase.
     """
     supplement = await services.supplements.update(user, supplement_id, **body.model_dump())
     return SupplementResponse.of(supplement, services.images)

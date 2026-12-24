@@ -9,9 +9,13 @@ from src.config import Settings, load_settings
 from src.container import Container, build_container
 from src.entrypoints.cli import __main__ as cli
 from tests.integration.helpers import (
+    PASSWORD,
+    Headers,
     alembic_config,
     api_client,
+    bearer,
     delete_bucket,
+    register,
     temporary_database,
     with_database,
 )
@@ -77,3 +81,20 @@ async def anonymous() -> AsyncIterator[httpx.AsyncClient]:
     """A browser that loads images: it has no credentials."""
     async with httpx.AsyncClient() as client:
         yield client
+
+
+@pytest.fixture
+async def alice(client: httpx.AsyncClient) -> Headers:
+    return bearer(await register(client, "Alice"))
+
+
+@pytest.fixture
+async def bob(client: httpx.AsyncClient) -> Headers:
+    return bearer(await register(client, "Bob"))
+
+
+@pytest.fixture
+async def admin(client: httpx.AsyncClient, container: Container) -> Headers:
+    await container.auth.create_admin("root@example.com", "Root", PASSWORD)
+    account = {"email": "root@example.com", "password": PASSWORD}
+    return bearer((await client.post("/api/v1/auth/login", json=account)).json())

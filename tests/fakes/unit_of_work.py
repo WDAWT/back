@@ -6,10 +6,12 @@ from uuid import UUID
 
 from src.domain.exceptions import EmailTakenError, NotFoundError, UsernameTakenError
 from src.domain.model.page import Page
+from src.domain.model.restock import Restock
 from src.domain.model.supplement import Supplement
 from src.domain.model.token import RefreshToken
 from src.domain.model.user import User
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
+from src.domain.ports.restock_repository import RestockRepository
 from src.domain.ports.supplement_repository import SupplementRepository
 from src.domain.ports.unit_of_work import UnitOfWork
 from src.domain.ports.user_repository import UserRepository
@@ -80,8 +82,9 @@ class InMemoryRefreshTokenRepository(RefreshTokenRepository):
 
 
 class InMemorySupplementRepository(SupplementRepository):
-    def __init__(self, supplements: dict[UUID, Supplement]) -> None:
+    def __init__(self, supplements: dict[UUID, Supplement], restocks: dict[UUID, Restock]) -> None:
         self._supplements = supplements
+        self._restocks = restocks
 
     async def get(self, supplement_id: UUID) -> Supplement | None:
         return self._supplements.get(supplement_id)
@@ -102,6 +105,41 @@ class InMemorySupplementRepository(SupplementRepository):
 
     async def delete(self, supplement_id: UUID) -> None:
         self._supplements.pop(supplement_id, None)
+        for restock in list(self._restocks.values()):
+            if restock.supplement_id == supplement_id:
+                del self._restocks[restock.id]
+
+
+class InMemoryRestockRepository(RestockRepository):
+    def __init__(self, restocks: dict[UUID, Restock], supplements: dict[UUID, Supplement]) -> None:
+        self._restocks = restocks
+        self._supplements = supplements
+
+    async def lock(self, restock_id: UUID) -> Restock:
+        if restock_id not in self._restocks:
+            raise NotFoundError("Restock not found")
+        return self._restocks[restock_id]
+
+    async def of_supplement(self, supplement_id: UUID) -> list[Restock]:
+        return self._latest_first({supplement_id})
+
+    async def of_owner(self, owner_id: UUID) -> list[Restock]:
+        return self._latest_first(
+            {each.id for each in self._supplements.values() if each.owner_id == owner_id}
+        )
+
+    def _latest_first(self, supplement_ids: set[UUID]) -> list[Restock]:
+        return sorted(
+            (each for each in self._restocks.values() if each.supplement_id in supplement_ids),
+            key=lambda restock: (restock.purchased_on, restock.created_at),
+            reverse=True,
+        )
+
+    async def add(self, restock: Restock) -> None:
+        self._restocks[restock.id] = restock
+
+    async def delete(self, restock_id: UUID) -> None:
+        self._restocks.pop(restock_id, None)
 
 
 class InMemoryUnitOfWork(UnitOfWork):
@@ -111,13 +149,16 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_users: dict[UUID, User] = {}
         self.saved_tokens: dict[str, RefreshToken] = {}
         self.saved_supplements: dict[UUID, Supplement] = {}
+        self.saved_restocks: dict[UUID, Restock] = {}
 
     async def __aenter__(self) -> Self:
         self._users, self._tokens = dict(self.saved_users), dict(self.saved_tokens)
         self._supplements = dict(self.saved_supplements)
+        self._restocks = dict(self.saved_restocks)
         self.users = InMemoryUserRepository(self._users)
         self.refresh_tokens = InMemoryRefreshTokenRepository(self._tokens)
-        self.supplements = InMemorySupplementRepository(self._supplements)
+        self.supplements = InMemorySupplementRepository(self._supplements, self._restocks)
+        self.restocks = InMemoryRestockRepository(self._restocks, self._supplements)
         return self
 
     async def __aexit__(self, *error: object) -> None: ...
@@ -125,3 +166,4 @@ class InMemoryUnitOfWork(UnitOfWork):
     async def commit(self) -> None:
         self.saved_users, self.saved_tokens = self._users, self._tokens
         self.saved_supplements = self._supplements
+        self.saved_restocks = self._restocks

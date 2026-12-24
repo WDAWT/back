@@ -3,6 +3,7 @@ from typing import Self
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from src.adapters.sqlalchemy.refresh_token_repository import SqlAlchemyRefreshTokenRepository
+from src.adapters.sqlalchemy.restock_repository import SqlAlchemyRestockRepository
 from src.adapters.sqlalchemy.supplement_repository import SqlAlchemySupplementRepository
 from src.adapters.sqlalchemy.user_repository import SqlAlchemyUserRepository
 from src.domain.ports.unit_of_work import UnitOfWork
@@ -17,6 +18,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.users = SqlAlchemyUserRepository(self._session)
         self.refresh_tokens = SqlAlchemyRefreshTokenRepository(self._session)
         self.supplements = SqlAlchemySupplementRepository(self._session)
+        self.restocks = SqlAlchemyRestockRepository(self._session)
         return self
 
     async def __aexit__(self, *error: object) -> None:
