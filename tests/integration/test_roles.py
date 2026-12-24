@@ -1,4 +1,4 @@
-"""Who can do what, on routes declared here: the API has none for admins yet."""
+"""Who can call a route, on two of them declared here."""
 
 import asyncio
 from collections.abc import AsyncIterator, Callable, Coroutine

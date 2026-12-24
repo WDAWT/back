@@ -1,7 +1,6 @@
 """Restocks and the stock left, through the API and on the real database."""
 
 import asyncio
-from datetime import timedelta
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -12,34 +11,10 @@ from sqlalchemy import text
 from src.adapters.system_clock import SystemClock
 from src.container import Container
 from src.domain.model.supplement import DoseUnit
-from tests.integration.helpers import Headers, add_supplement
+from tests.integration.helpers import Headers, add_supplement, ago, buy, restocks_of
 
 API = "/api/v1"
 MY_PROGRAM = f"{API}/users/me/supplements"
-
-
-def ago(days: int) -> str:
-    """A date as the API writes it. A negative number gives a date to come."""
-    return str(SystemClock().today() - timedelta(days=days))
-
-
-def restocks_of(supplement: dict[str, Any]) -> str:
-    return f"{API}/supplements/{supplement['id']}/restocks"
-
-
-async def buy(
-    client: httpx.AsyncClient,
-    owner: Headers,
-    supplement: dict[str, Any],
-    purchased_on: str,
-    quantity: float = 120,
-) -> dict[str, Any]:
-    body = {"purchased_on": purchased_on, "quantity": quantity}
-    response = await client.post(restocks_of(supplement), json=body, headers=owner)
-    assert response.status_code == 201, response.text
-    restock: dict[str, Any] = response.json()
-    assert restock == body | {"id": restock["id"]}
-    return restock
 
 
 async def test_the_owner_follows_the_stock(client: httpx.AsyncClient, alice: Headers) -> None:

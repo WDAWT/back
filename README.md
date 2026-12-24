@@ -26,6 +26,8 @@ To create an admin, leave `docker compose up` running and type this in another t
 docker compose exec api python -m src.entrypoints.cli create-admin --email admin@example.com --username Admin
 ```
 
+The restock reminders are created every day at 8:00, French time, for the users who turned them on in their profile. To see them right away, call `POST /api/v1/admin/jobs/restock-reminders` as an admin.
+
 After switching to another branch, stop with Ctrl+C and run the same command again: the API is rebuilt every time. `docker compose down` removes the containers and keeps the data. Add `-v` to delete the data too.
 
 If `migrate` stops with `Can't locate revision`, the database comes from a branch with a newer schema: delete the data and start again.

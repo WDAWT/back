@@ -6,7 +6,16 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from src.container import Container
 from src.entrypoints.api.errors import ErrorResponse, register_error_handlers
-from src.entrypoints.api.routers import auth, health, restocks, supplements, users
+from src.entrypoints.api.routers import (
+    admin,
+    auth,
+    health,
+    notifications,
+    restocks,
+    supplements,
+    users,
+)
+from src.entrypoints.scheduler.jobs import create_scheduler
 
 API_PREFIX = "/api/v1"
 
@@ -16,7 +25,10 @@ def create_app(container: Container) -> FastAPI:
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+        scheduler = create_scheduler(container)
+        scheduler.start()
         yield
+        scheduler.shutdown()
         await container.database.close()
 
     app = FastAPI(
@@ -43,5 +55,7 @@ def create_app(container: Container) -> FastAPI:
     api.include_router(users.router)
     api.include_router(supplements.router)
     api.include_router(restocks.router)
+    api.include_router(notifications.router)
+    api.include_router(admin.router)
     app.include_router(api)
     return app

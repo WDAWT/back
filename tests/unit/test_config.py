@@ -31,6 +31,8 @@ def test_names_the_missing_variable(env: pytest.MonkeyPatch, name: str) -> None:
         ("JWT_SECRET", "too-short"),
         ("DATABASE_URL", "mysql://user:hunter2@localhost/db"),
         ("S3_ENDPOINT_URL", "hunter2"),
+        ("RESTOCK_REMINDERS_HOUR", "24"),
+        ("RESTOCK_REMINDERS_HOUR", "-1"),
     ],
 )
 def test_refuses_an_invalid_value_without_showing_it(
