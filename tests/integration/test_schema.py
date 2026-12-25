@@ -1,18 +1,24 @@
 """The rules of docs/database.md hold in PostgreSQL, whatever the code above it does."""
 
 from collections.abc import AsyncIterator
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.adapters.sqlalchemy.models import (
     Base,
+    DietDayMealRow,
+    DietDayRow,
     DoseRow,
+    FoodRow,
+    MealFoodRow,
+    MealRow,
+    MealSupplementRow,
     NotificationRow,
     RefreshTokenRow,
     RestockRow,
@@ -24,6 +30,9 @@ from src.container import Container
 NOW = datetime(2027, 1, 1, tzinfo=UTC)
 ALICE = UUID(int=1)
 MAGNESIUM = UUID(int=2)
+SKYR = UUID(int=3)
+BREAKFAST = UUID(int=4)
+TRAINING_DAY = UUID(int=5)
 
 
 def user(**changes: object) -> UserRow:
@@ -96,14 +105,77 @@ def notification(**changes: object) -> NotificationRow:
     return NotificationRow(**values | changes)
 
 
+def food(**changes: object) -> FoodRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "owner_id": ALICE,
+        "name": "Kéfir",
+        "search_text": "kefir",
+        "unit": "milliliter",
+        "energy_kcal": Decimal(50),
+        "carbs": Decimal(4),
+        "protein": Decimal("3.5"),
+        "fat": Decimal(2),
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return FoodRow(**values | changes)
+
+
+def meal(**changes: object) -> MealRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "owner_id": ALICE,
+        "name": "Lunch",
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return MealRow(**values | changes)
+
+
+def meal_food(**changes: object) -> MealFoodRow:
+    values = {"meal_id": BREAKFAST, "food_id": SKYR, "position": 1, "quantity": Decimal(150)}
+    return MealFoodRow(**values | changes)
+
+
+def meal_supplement(**changes: object) -> MealSupplementRow:
+    values = {
+        "meal_id": BREAKFAST,
+        "supplement_id": MAGNESIUM,
+        "position": 1,
+        "quantity": Decimal(2),
+    }
+    return MealSupplementRow(**values | changes)
+
+
+def diet_day(**changes: object) -> DietDayRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "owner_id": ALICE,
+        "name": "Rest day",
+        "position": 1,
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return DietDayRow(**values | changes)
+
+
+def diet_day_meal(**changes: object) -> DietDayMealRow:
+    values = {"diet_day_id": TRAINING_DAY, "meal_time": time(8), "meal_id": BREAKFAST}
+    return DietDayMealRow(**values | changes)
+
+
 @pytest.fixture
 async def session(container: Container) -> AsyncIterator[AsyncSession]:
-    """Contains Alice and her magnesium. Nothing is committed."""
+    """Contains Alice, her magnesium, her skyr, her breakfast and her day. Nothing is committed."""
     async with AsyncSession(container.database.engine) as session:
         for row in (
             user(id=ALICE, email="alice@example.com", username="Alice"),
             supplement(id=MAGNESIUM, name="Magnesium", dose_unit="capsule"),
             dose(starts_on=date(2027, 1, 1)),
+            food(id=SKYR, name="Skyr", search_text="skyr", unit="gram"),
+            meal(id=BREAKFAST, name="Breakfast"),
+            diet_day(id=TRAINING_DAY, name="Training day"),
         ):
             session.add(row)
             await session.flush()
@@ -122,6 +194,17 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         restock(quantity=Decimal("0.001")),
         notification(),
         notification(supplement_id=MAGNESIUM),
+        supplement(energy_kcal=113, carbs=1.5, protein=24, fat=1.2),
+        supplement(energy_kcal=0, carbs=0, protein=0, fiber=0, fat=0),
+        food(),
+        food(energy_kcal=900, carbs=0, protein=0, fiber=0, fat=100),
+        food(owner_id=None, ciqual_code="A1", name_en="Kefir"),
+        meal(description="Slowly"),
+        meal_food(quantity=Decimal("0.001")),
+        meal_supplement(),
+        diet_day(),
+        diet_day_meal(),
+        diet_day_meal(meal_time=time(23, 59)),
     ],
 )
 async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
@@ -150,6 +233,31 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (restock(quantity=Decimal(0)), "ck_restocks_quantity_positive"),
         (notification(title=""), "ck_notifications_title_not_empty"),
         (notification(description=""), "ck_notifications_description_not_empty"),
+        (supplement(energy_kcal=113), "ck_supplements_nutrition_complete"),
+        (supplement(energy_kcal=1, carbs=1, protein=1), "ck_supplements_nutrition_complete"),
+        (supplement(fiber=1), "ck_supplements_nutrition_complete"),
+        (
+            supplement(energy_kcal=1, carbs=1, protein=-1, fat=1),
+            "ck_supplements_nutrition_positive",
+        ),
+        (food(name=""), "ck_foods_name_not_empty"),
+        (food(unit="scoop"), "ck_foods_unit"),
+        (food(owner_id=None), "ck_foods_owner_or_ciqual"),
+        (food(ciqual_code="A1"), "ck_foods_owner_or_ciqual"),
+        (food(owner_id=None, ciqual_code="1000"), "uq_foods_ciqual_code"),
+        (food(energy_kcal=901), "ck_foods_energy_kcal_range"),
+        (food(energy_kcal=-1), "ck_foods_energy_kcal_range"),
+        (food(protein=Decimal("100.001")), "ck_foods_nutrients_range"),
+        (food(fiber=-1), "ck_foods_nutrients_range"),
+        (meal(name=""), "ck_meals_name_not_empty"),
+        (meal_food(quantity=0), "ck_meal_foods_quantity_positive"),
+        (meal_food(position=0), "ck_meal_foods_position_positive"),
+        (meal_food(food_id=uuid4()), "fk_meal_foods_food_id_foods"),
+        (meal_supplement(quantity=0), "ck_meal_supplements_quantity_positive"),
+        (meal_supplement(position=0), "ck_meal_supplements_position_positive"),
+        (diet_day(name=""), "ck_diet_days_name_not_empty"),
+        (diet_day(position=0), "ck_diet_days_position_positive"),
+        (diet_day_meal(meal_id=uuid4()), "fk_diet_day_meals_meal_id_meals"),
     ],
 )
 async def test_refuses_an_invalid_row(session: AsyncSession, row: Base, constraint: str) -> None:
@@ -168,25 +276,65 @@ async def test_a_token_is_unique(session: AsyncSession) -> None:
 
 async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSession) -> None:
     async def count() -> dict[str, int]:
+        """Without the foods of the catalogue, which nobody owns."""
         return {
-            name: await session.scalar(select(func.count()).select_from(table)) or 0
+            name: await session.scalar(
+                select(func.count())
+                .select_from(table)
+                .where(FoodRow.owner_id.is_not(None) if name == "foods" else true())
+            )
+            or 0
             for name, table in Base.metadata.tables.items()
         }
 
-    session.add_all([token(), restock(), notification(supplement_id=MAGNESIUM), notification()])
-    await session.flush()
+    async def delete(row_type: type[Base], row_id: UUID) -> None:
+        await session.delete(await session.get_one(row_type, row_id))
+        await session.flush()
 
-    await session.delete(await session.get_one(SupplementRow, MAGNESIUM))
+    session.add_all(
+        [
+            *(token(), restock(), notification(supplement_id=MAGNESIUM), notification()),
+            *(meal_food(), meal_supplement(), diet_day_meal(), diet_day_meal(meal_time=time(20))),
+        ]
+    )
     await session.flush()
-    assert await count() == {
-        "users": 1,
-        "refresh_tokens": 1,
+    session.expunge_all()
+    everything = await count()
+    assert set(everything.values()) == {1, 2}
+
+    await delete(SupplementRow, MAGNESIUM)
+    without_magnesium = everything | {
         "supplements": 0,
         "doses": 0,
         "restocks": 0,
         "notifications": 1,
+        "meal_supplements": 0,
     }
+    assert await count() == without_magnesium
+
+    await delete(FoodRow, SKYR)
+    without_skyr = without_magnesium | {"foods": 0, "meal_foods": 0}
+    assert await count() == without_skyr
+
+    await delete(MealRow, BREAKFAST)
+    assert await count() == without_skyr | {"meals": 0, "diet_day_meals": 0}
+
+    await delete(UserRow, ALICE)
+    assert set((await count()).values()) == {0}
+    assert await session.scalar(select(func.count()).select_from(FoodRow)) == 3323
+
+
+async def test_deleting_an_account_deletes_its_foods_meals_and_days(session: AsyncSession) -> None:
+    session.add_all([meal_food(), meal_supplement(), diet_day_meal()])
+    await session.flush()
+    session.expunge_all()
 
     await session.delete(await session.get_one(UserRow, ALICE))
     await session.flush()
-    assert set((await count()).values()) == {0}
+
+    for row_type in (
+        *(MealRow, MealFoodRow, MealSupplementRow, DietDayRow, DietDayMealRow, SupplementRow),
+    ):
+        assert await session.scalar(select(func.count()).select_from(row_type)) == 0, row_type
+    left = await session.scalars(select(FoodRow.owner_id).distinct())
+    assert left.all() == [None]

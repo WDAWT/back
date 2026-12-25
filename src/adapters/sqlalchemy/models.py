@@ -3,7 +3,7 @@
 Only Alembic creates or changes them. After editing this file, generate a migration.
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, time
 from decimal import Decimal
 from typing import ClassVar
 from uuid import UUID
@@ -18,9 +18,14 @@ from sqlalchemy import (
     Numeric,
     SmallInteger,
     String,
+    Time,
     func,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+
+# For what a meal or a day is made of. Deleting a food, a supplement or a meal at the same moment
+# can remove these rows first: there is then nothing left to delete, and nothing to warn about.
+MAY_BE_GONE = {"confirm_deleted_rows": False}
 
 
 class Base(DeclarativeBase):
@@ -37,6 +42,7 @@ class Base(DeclarativeBase):
         datetime: DateTime(timezone=True),
         Decimal: Numeric(10, 3),
         int: SmallInteger,
+        time: Time(),
     }
 
 
@@ -89,6 +95,12 @@ class SupplementRow(Base):
     strength: Mapped[str | None] = mapped_column(String(100))
     dose_unit: Mapped[str] = mapped_column(String(20))
     timing: Mapped[str | None] = mapped_column(String(200))
+    # Nutrition of one `dose_unit`, or of 100 g or 100 ml. All empty when it does not matter.
+    energy_kcal: Mapped[Decimal | None]
+    carbs: Mapped[Decimal | None]
+    protein: Mapped[Decimal | None]
+    fiber: Mapped[Decimal | None]
+    fat: Mapped[Decimal | None]
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 
@@ -106,6 +118,14 @@ class SupplementRow(Base):
         CheckConstraint(
             "dose_unit IN ('capsule', 'tablet', 'gram', 'milliliter', 'scoop', 'drop', 'sachet')",
             name="dose_unit",
+        ),
+        CheckConstraint(
+            "num_nonnulls(energy_kcal, carbs, protein, fat) IN (0, 4)"
+            " AND (fiber IS NULL OR energy_kcal IS NOT NULL)",
+            name="nutrition_complete",
+        ),
+        CheckConstraint(
+            "least(energy_kcal, carbs, protein, fiber, fat) >= 0", name="nutrition_positive"
         ),
     )
 
@@ -162,3 +182,148 @@ class NotificationRow(Base):
         # Serves the notifications of a user, from newest to oldest.
         Index(None, "user_id", "created_at"),
     )
+
+
+class FoodRow(Base):
+    """What a meal is made of. Without an owner, it comes from the Ciqual table."""
+
+    __tablename__ = "foods"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    ciqual_code: Mapped[str | None] = mapped_column(String(10), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    name_en: Mapped[str | None] = mapped_column(String(200))
+    search_text: Mapped[str] = mapped_column(String(500))
+    unit: Mapped[str] = mapped_column(String(20))
+    # Nutrition of 100 g, or of 100 ml. The fibre is optional on a label.
+    energy_kcal: Mapped[Decimal]
+    carbs: Mapped[Decimal]
+    protein: Mapped[Decimal]
+    fiber: Mapped[Decimal | None]
+    fat: Mapped[Decimal]
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        CheckConstraint("name <> ''", name="name_not_empty"),
+        CheckConstraint("unit IN ('gram', 'milliliter')", name="unit"),
+        CheckConstraint("num_nonnulls(owner_id, ciqual_code) = 1", name="owner_or_ciqual"),
+        CheckConstraint("energy_kcal BETWEEN 0 AND 900", name="energy_kcal_range"),
+        CheckConstraint(
+            "least(carbs, protein, fiber, fat) >= 0 "
+            "AND greatest(carbs, protein, fiber, fat) <= 100",
+            name="nutrients_range",
+        ),
+    )
+
+
+class MealRow(Base):
+    __tablename__ = "meals"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(String(2000))
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    # In the order chosen by the owner, always read and written with the meal.
+    foods: Mapped[list[MealFoodRow]] = relationship(
+        order_by="MealFoodRow.position",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    supplements: Mapped[list[MealSupplementRow]] = relationship(
+        order_by="MealSupplementRow.position",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (CheckConstraint("name <> ''", name="name_not_empty"),)
+
+
+class MealFoodRow(Base):
+    __tablename__ = "meal_foods"
+
+    meal_id: Mapped[UUID] = mapped_column(
+        ForeignKey("meals.id", ondelete="CASCADE"), primary_key=True
+    )
+    food_id: Mapped[UUID] = mapped_column(
+        ForeignKey("foods.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    position: Mapped[int]
+    quantity: Mapped[Decimal]
+
+    # In the same query as the quantity, so that both always speak of the same unit.
+    food: Mapped[FoodRow] = relationship(lazy="joined", innerjoin=True, viewonly=True)
+
+    __table_args__ = (
+        CheckConstraint("position >= 1", name="position_positive"),
+        CheckConstraint("quantity > 0", name="quantity_positive"),
+    )
+    __mapper_args__ = MAY_BE_GONE
+
+
+class MealSupplementRow(Base):
+    __tablename__ = "meal_supplements"
+
+    meal_id: Mapped[UUID] = mapped_column(
+        ForeignKey("meals.id", ondelete="CASCADE"), primary_key=True
+    )
+    supplement_id: Mapped[UUID] = mapped_column(
+        ForeignKey("supplements.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    position: Mapped[int]
+    quantity: Mapped[Decimal]
+
+    # In the same query as the quantity, like the food of a `MealFoodRow`.
+    supplement: Mapped[SupplementRow] = relationship(lazy="joined", innerjoin=True, viewonly=True)
+
+    __table_args__ = (
+        CheckConstraint("position >= 1", name="position_positive"),
+        CheckConstraint("quantity > 0", name="quantity_positive"),
+    )
+    __mapper_args__ = MAY_BE_GONE
+
+
+class DietDayRow(Base):
+    __tablename__ = "diet_days"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(String(2000))
+    position: Mapped[int]
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    # Always read and written with the day.
+    meals: Mapped[list[DietDayMealRow]] = relationship(
+        lazy="selectin", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+    __table_args__ = (
+        CheckConstraint("name <> ''", name="name_not_empty"),
+        CheckConstraint("position >= 1", name="position_positive"),
+    )
+
+
+class DietDayMealRow(Base):
+    __tablename__ = "diet_day_meals"
+
+    diet_day_id: Mapped[UUID] = mapped_column(
+        ForeignKey("diet_days.id", ondelete="CASCADE"), primary_key=True
+    )
+    meal_time: Mapped[time] = mapped_column(primary_key=True)
+    meal_id: Mapped[UUID] = mapped_column(
+        ForeignKey("meals.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+
+    meal: Mapped[MealRow] = relationship(lazy="joined", innerjoin=True, viewonly=True)
+
+    __mapper_args__ = MAY_BE_GONE
