@@ -17,12 +17,14 @@ class SqlAlchemyDietDayRepository(SqlAlchemyRepository[DietDay, DietDayRow], Die
     not_found = "Diet day not found"
 
     async def lock_all(self, owner_id: UUID) -> list[DietDay]:
-        rows = await self._session.scalars(
+        found = await self._session.scalars(
             select(DietDayRow)
             .where(DietDayRow.owner_id == owner_id)
             .order_by(*OWN_ORDER)
             .with_for_update(key_share=True)
         )
+        rows = found.all()
+        self._locked.extend(rows)
         return [self._to_entity(row) for row in rows]
 
     async def of_owner(self, owner_id: UUID) -> list[DietDay]:

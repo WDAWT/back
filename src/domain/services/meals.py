@@ -76,7 +76,9 @@ class MealService:
         _check_owner(await self.get(meal_id), user)
         foods, supplements = changes.get("foods"), changes.get("supplements")
         async with self._unit_of_work() as work:
-            # The locks always follow the order described in docs/architecture.md.
+            # The owner first: neither this account nor what the meal contains can be deleted
+            # meanwhile.
+            await work.users.lock(user.id)
             new_supplements = await _hold_supplements(work, user, supplements or ())
             new_foods = await _hold_foods(work, user, foods or ())
             meal = await work.meals.lock(meal_id)
@@ -98,10 +100,12 @@ class MealService:
         return updated
 
     async def delete(self, user: User, meal_id: UUID) -> None:
+        meal = await self.get(meal_id)
+        if Role.ADMIN not in user.roles:
+            _check_owner(meal, user)
         async with self._unit_of_work() as work:
-            meal = await work.meals.lock(meal_id)
-            if Role.ADMIN not in user.roles:
-                _check_owner(meal, user)
+            await work.users.lock(meal.owner_id)
+            await work.meals.lock(meal_id)
             await work.meals.delete(meal_id)
             await work.commit()
 

@@ -62,6 +62,8 @@ class FoodService:
 
     async def delete(self, user: User, food_id: UUID) -> None:
         async with self._unit_of_work() as work:
+            # The owner first: no meal can change meanwhile.
+            await work.users.lock(user.id)
             _check_owner(await work.foods.lock(food_id), user)
             await work.foods.delete(food_id)
             await work.commit()

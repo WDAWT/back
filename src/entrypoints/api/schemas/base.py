@@ -22,6 +22,10 @@ class RequestBody(BaseModel):
     def drop_useless_zeros(cls, value: object) -> object:
         # "1.000…0" with thousands of zeros is 1, but PostgreSQL refuses that many decimals: without
         # this, the answer would be an error 500. Any other number is left to the rules to refuse.
-        if isinstance(value, Decimal) and abs(value) <= MAX_QUANTITY and value == round(value, 3):
+        if (
+            isinstance(value, Decimal)
+            and -MAX_QUANTITY <= value <= MAX_QUANTITY
+            and value == round(value, 3)
+        ):
             return round(value, 3)
         return value

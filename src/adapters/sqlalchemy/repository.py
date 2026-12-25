@@ -26,6 +26,9 @@ class SqlAlchemyRepository[Entity, Row: Base](ABC):
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
+        # The session forgets the rows that nobody holds. `update` would then read them again, one
+        # by one, instead of comparing with what `lock` read.
+        self._locked: list[Row] = []
 
     @abstractmethod
     def _to_row(self, entity: Entity) -> Row: ...
@@ -43,6 +46,7 @@ class SqlAlchemyRepository[Entity, Row: Base](ABC):
         row = await self._session.get(self.row_type, entity_id, with_for_update={"key_share": True})
         if row is None:
             raise NotFoundError(self.not_found)
+        self._locked.append(row)
         return self._to_entity(row)
 
     async def hold(self, entity_ids: Collection[UUID]) -> list[Entity]:

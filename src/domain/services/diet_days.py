@@ -79,7 +79,8 @@ class DietDayService:
         if meals is not None:
             check_meals(meals)
         async with self._unit_of_work() as work:
-            # The locks always follow the order described in docs/architecture.md.
+            # The owner first: neither this account nor these meals can be deleted meanwhile.
+            await work.users.lock(user.id)
             held = await _hold_meals(work, user, meals or ())
             diet_day = await work.diet_days.lock(diet_day_id)
             updated = replace(
@@ -113,10 +114,12 @@ class DietDayService:
         return ordered
 
     async def delete(self, user: User, diet_day_id: UUID) -> None:
+        diet_day = await self.get(diet_day_id)
+        if Role.ADMIN not in user.roles:
+            _check_owner(diet_day, user)
         async with self._unit_of_work() as work:
-            diet_day = await work.diet_days.lock(diet_day_id)
-            if Role.ADMIN not in user.roles:
-                _check_owner(diet_day, user)
+            await work.users.lock(diet_day.owner_id)
+            await work.diet_days.lock(diet_day_id)
             await work.diet_days.delete(diet_day_id)
             await work.commit()
 

@@ -15,4 +15,6 @@ It holds the foods whose energy, carbohydrates, protein and fat are known, out o
 
 `search_text` holds both names as `searchable` in `src/domain/model/food.py` writes them.
 
+The 2020 edition is under the [Licence Ouverte](https://www.data.gouv.fr/datasets/table-de-composition-nutritionnelle-des-aliments-ciqual/), which asks to name the source. The licence of the 2025 edition is still to be confirmed.
+
 A migration that was released never changes, and neither does this file. A new edition comes with its own file and its own migration, which finds the foods by their `ciqual_code`.

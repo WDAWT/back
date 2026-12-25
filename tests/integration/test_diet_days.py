@@ -235,6 +235,56 @@ async def test_reordering_while_a_day_changes_never_fails(
     assert await names(client, alice) in (["One", "Two", "Three"], ["Three", "Two", "One"])
 
 
+async def test_a_meal_deleted_while_its_day_changes(
+    client: httpx.AsyncClient, alice: Headers
+) -> None:
+    """Whichever request comes first, both succeed and the meal is gone."""
+    kept = await add_meal(client, alice, "Kept")
+    for change in ("rename", "reorder", "delete") * 10:
+        meal = await add_meal(client, alice)
+        meals = [at("08:00", meal), at("12:00", kept), at("16:00", meal)]
+        first, second = [
+            await add(client, alice, "diet-days", name=name, meals=meals) for name in ("1", "2")
+        ]
+        order = {"diet_day_ids": [second["id"], first["id"]]}
+        requests: dict[str, dict[str, Any]] = {
+            "rename": {"method": "PATCH", "url": path(first), "json": {"name": "3"}},
+            "reorder": {"method": "PUT", "url": ORDER, "json": order},
+            "delete": {"method": "DELETE", "url": path(first)},
+        }
+        answers = await asyncio.gather(
+            client.request(**requests[change], headers=alice),
+            client.delete(f"{API}/meals/{meal['id']}", headers=alice),
+        )
+
+        assert all(answer.is_success for answer in answers), [each.text for each in answers]
+        for day in (await client.get(MY_DAYS, headers=alice)).json():
+            assert [each["meal"] for each in day["meals"]] == [kept]
+            await client.delete(path(day), headers=alice)
+
+
+async def test_an_account_deleted_while_its_days_change(client: httpx.AsyncClient) -> None:
+    for n in range(15):
+        user = bearer(await register(client, f"User{n}"))
+        meals = [await add_meal(client, user) for _ in range(3)]
+        planned = [at(f"{hour:02}:00", meal) for hour, meal in enumerate(meals * 3)]
+        days = [
+            await add(client, user, "diet-days", name=name, meals=planned) for name in ("1", "2")
+        ]
+
+        deleted, *others = await asyncio.gather(
+            client.delete(f"{API}/users/me", headers=user),
+            client.patch(path(days[0]), json={"meals": planned[::-2]}, headers=user),
+            client.delete(path(days[1]), headers=user),
+            client.patch(f"{API}/meals/{meals[0]['id']}", json={"name": "New"}, headers=user),
+            client.delete(f"{API}/meals/{meals[1]['id']}", headers=user),
+        )
+
+        assert deleted.status_code == 204, deleted.text
+        # Done before the account was deleted, or refused after.
+        assert {answer.status_code for answer in others} <= {200, 204, 401, 404, 422}
+
+
 async def test_the_latest_days_of_everyone(
     client: httpx.AsyncClient, alice: Headers, bob: Headers
 ) -> None:

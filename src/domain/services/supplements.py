@@ -96,10 +96,13 @@ class SupplementService:
         return updated
 
     async def delete(self, user: User, supplement_id: UUID) -> None:
+        supplement = await self.get(supplement_id)
+        if Role.ADMIN not in user.roles:
+            check_owner(supplement, user)
         async with self._unit_of_work() as work:
-            supplement = await work.supplements.lock(supplement_id)
-            if Role.ADMIN not in user.roles:
-                check_owner(supplement, user)
+            # The owner first: no meal can change meanwhile.
+            await work.users.lock(supplement.owner_id)
+            await work.supplements.lock(supplement_id)
             await work.supplements.delete(supplement_id)
             await self._images.delete_all(supplement_prefix(supplement.owner_id, supplement_id))
             await work.commit()

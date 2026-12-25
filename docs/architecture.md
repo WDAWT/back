@@ -46,6 +46,8 @@ To change something, a use case first reads it with `lock`. A simultaneous chang
 
 To lock several rows, start with the user, then the supplement, the restock, the food, the meal and the diet day, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
 
+Changing or deleting something that a meal or a day contains starts with the lock of its owner. Deleting a food also deletes its rows in the meals: without this lock, a meal saved at the same time could write them again.
+
 A use case that relies on a row without changing it calls `hold` instead: the row can neither change nor disappear before the end of the transaction, but several transactions can hold it together. A meal holds its foods and supplements this way, so that no unit changes at the same time. `hold` leaves out the rows that do not exist: the use case decides what it means.
 
 `lock` does not refresh a row that the same unit of work already read. Read it with `lock` first, or in another unit of work.

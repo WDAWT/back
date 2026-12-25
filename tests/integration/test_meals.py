@@ -227,7 +227,8 @@ async def test_the_same_values_are_refused_when_adding_and_when_editing(
 @pytest.mark.parametrize(
     ("quantity", "code"),
     [
-        *((wrong, "invalid_quantity") for wrong in (0, -1, 0.0001, 10_000_000, 1e300, "1e-99999")),
+        *((wrong, "invalid_quantity") for wrong in (0, -1, 0.0001, 10_000_000, 1e300)),
+        *((wrong, "invalid_quantity") for wrong in ("1e-99999", "1E+1000000", "-1E+1000000")),
         *((wrong, "validation_error") for wrong in (None, "a lot", "NaN", "Infinity")),
     ],
 )
@@ -293,6 +294,31 @@ async def test_deleting_what_a_meal_is_made_of(client: httpx.AsyncClient, alice:
     renamed = await client.patch(path(meal), json={"name": "Snack 2"}, headers=alice)
     emptied = await client.patch(path(meal), json={"foods": []}, headers=alice)
     assert (renamed.status_code, emptied.status_code) == (200, 422)
+
+
+async def test_a_food_or_a_supplement_deleted_while_its_meal_changes(
+    client: httpx.AsyncClient, alice: Headers
+) -> None:
+    """Whichever request comes first, both succeed and the meal only keeps the rest."""
+    kept = await add(client, alice, "foods", **SKYR)
+    for deleted in ("foods", "supplements") * 15:
+        food = await add(client, alice, "foods", **SKYR)
+        whey = await add_supplement(client, alice, **WHEY)
+        body = {"foods": [eat(food), eat(kept)], "supplements": [take(whey)]}
+        meal = await add(client, alice, "meals", name="Snack", **body)
+
+        answers = await asyncio.gather(
+            client.patch(path(meal), json={"name": "Dinner"}, headers=alice),
+            client.delete(
+                f"{API}/{deleted}/{(food if deleted == 'foods' else whey)['id']}", headers=alice
+            ),
+        )
+
+        assert [answer.status_code for answer in answers] == [200, 204], answers[0].text
+        saved = (await client.get(path(meal))).json()
+        expected = {"name": "Dinner", "foods": meal["foods"], "supplements": meal["supplements"]}
+        expected |= {"foods": meal["foods"][1:]} if deleted == "foods" else {"supplements": []}
+        assert {key: saved[key] for key in expected} == expected
 
 
 async def test_two_changes_at_once_leave_a_meal_with_something(
