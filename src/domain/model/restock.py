@@ -5,8 +5,8 @@ from datetime import date, datetime
 from decimal import Decimal
 from uuid import UUID
 
-from src.domain.exceptions import FuturePurchaseError, InvalidQuantityError
-from src.domain.model.supplement import MAX_QUANTITY, is_storable
+from src.domain.exceptions import FuturePurchaseError
+from src.domain.model.quantity import check_quantity
 
 
 @dataclass(frozen=True)
@@ -25,8 +25,4 @@ class Restock:
         """The rules to respect before saving it."""
         if self.purchased_on > today:
             raise FuturePurchaseError
-        if not is_storable(self.quantity):
-            raise InvalidQuantityError(
-                f"The quantity must be more than 0 and at most {MAX_QUANTITY},"
-                " with 3 decimals at most."
-            )
+        check_quantity(self.quantity)

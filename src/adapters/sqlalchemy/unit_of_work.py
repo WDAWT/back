@@ -2,6 +2,9 @@ from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.adapters.sqlalchemy.diet_day_repository import SqlAlchemyDietDayRepository
+from src.adapters.sqlalchemy.food_repository import SqlAlchemyFoodRepository
+from src.adapters.sqlalchemy.meal_repository import SqlAlchemyMealRepository
 from src.adapters.sqlalchemy.notification_repository import SqlAlchemyNotificationRepository
 from src.adapters.sqlalchemy.refresh_token_repository import SqlAlchemyRefreshTokenRepository
 from src.adapters.sqlalchemy.restock_repository import SqlAlchemyRestockRepository
@@ -21,6 +24,9 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.supplements = SqlAlchemySupplementRepository(self._session)
         self.restocks = SqlAlchemyRestockRepository(self._session)
         self.notifications = SqlAlchemyNotificationRepository(self._session)
+        self.foods = SqlAlchemyFoodRepository(self._session)
+        self.meals = SqlAlchemyMealRepository(self._session)
+        self.diet_days = SqlAlchemyDietDayRepository(self._session)
         return self
 
     async def __aexit__(self, *error: object) -> None:

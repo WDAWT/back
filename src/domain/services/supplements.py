@@ -9,6 +9,7 @@ from uuid import UUID, uuid4
 
 from src.domain.exceptions import DoseUnitInUseError, ForbiddenError, NotFoundError
 from src.domain.model.image import ImageSlot, supplement_prefix
+from src.domain.model.nutrition import Nutrition
 from src.domain.model.supplement import Dose, DoseUnit, Supplement, SupplementChanges
 from src.domain.model.user import Role, User
 from src.domain.ports.clock import Clock
@@ -51,6 +52,7 @@ class SupplementService:
         affiliate_code: str | None = None,
         strength: str | None = None,
         timing: str | None = None,
+        nutrition: Nutrition | None = None,
     ) -> Supplement:
         now = self._clock.now()
         supplement = Supplement(
@@ -64,6 +66,7 @@ class SupplementService:
             dose_unit=dose_unit,
             doses=(Dose(self._clock.today(), dose_amount, intakes_per_day, days_per_week),),
             timing=timing,
+            nutrition=nutrition,
             created_at=now,
             updated_at=now,
         ).cleaned()
@@ -83,8 +86,10 @@ class SupplementService:
             updated = replace(
                 supplement.edited(changes, self._clock.today()), updated_at=self._clock.now()
             )
-            unit_changes = updated.dose_unit != supplement.dose_unit
-            if unit_changes and await work.restocks.of_supplement(supplement_id):
+            if updated.dose_unit != supplement.dose_unit and (
+                await work.restocks.of_supplement(supplement_id)
+                or await work.meals.use_supplement(supplement_id)
+            ):
                 raise DoseUnitInUseError
             await work.supplements.update(updated)
             await work.commit()

@@ -1,6 +1,9 @@
 from abc import ABC, abstractmethod
 from typing import Self
 
+from src.domain.ports.diet_day_repository import DietDayRepository
+from src.domain.ports.food_repository import FoodRepository
+from src.domain.ports.meal_repository import MealRepository
 from src.domain.ports.notification_repository import NotificationRepository
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
 from src.domain.ports.restock_repository import RestockRepository
@@ -24,6 +27,9 @@ class UnitOfWork(ABC):
     supplements: SupplementRepository
     restocks: RestockRepository
     notifications: NotificationRepository
+    foods: FoodRepository
+    meals: MealRepository
+    diet_days: DietDayRepository
 
     @abstractmethod
     async def __aenter__(self) -> Self: ...

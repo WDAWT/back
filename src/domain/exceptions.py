@@ -47,6 +47,31 @@ class InvalidQuantityError(InvalidInputError):
     code = "invalid_quantity"
 
 
+class InvalidNutritionError(InvalidInputError):
+    code = "invalid_nutrition"
+
+
+class EmptyMealError(InvalidInputError):
+    code = "empty_meal"
+
+    def __init__(self) -> None:
+        super().__init__("A meal needs at least one food or one supplement.")
+
+
+class EmptyDayError(InvalidInputError):
+    code = "empty_day"
+
+    def __init__(self) -> None:
+        super().__init__("A day needs at least one meal.")
+
+
+class RepeatedMealError(InvalidInputError):
+    code = "repeated_meal"
+
+    def __init__(self) -> None:
+        super().__init__("The same meal is there twice at the same time.")
+
+
 class FuturePurchaseError(InvalidInputError):
     code = "future_purchase"
 
@@ -113,4 +138,13 @@ class DoseUnitInUseError(ConflictError):
     code = "dose_unit_in_use"
 
     def __init__(self) -> None:
-        super().__init__("The unit cannot change any more: the restocks are counted in it.")
+        super().__init__(
+            "The unit cannot change any more: the restocks or the meals are counted in it."
+        )
+
+
+class FoodUnitInUseError(ConflictError):
+    code = "food_unit_in_use"
+
+    def __init__(self) -> None:
+        super().__init__("The unit cannot change any more: the meals are counted in it.")

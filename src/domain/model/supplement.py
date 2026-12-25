@@ -8,10 +8,11 @@ from typing import TypedDict
 from urllib.parse import urlsplit
 from uuid import UUID
 
-from src.domain.exceptions import InvalidDoseError, InvalidInputError, InvalidPurchaseUrlError
+from src.domain.exceptions import InvalidDoseError, InvalidPurchaseUrlError
+from src.domain.model.nutrition import HUNDRED, Nutrition
+from src.domain.model.quantity import MAX_QUANTITY, is_storable
+from src.domain.model.text import clean_name, clean_text
 
-# The largest number the columns hold. They keep 3 decimals.
-MAX_QUANTITY = Decimal("9999999.999")
 MAX_INTAKES_PER_DAY = 100
 EVERY_DAY = 7
 
@@ -26,6 +27,11 @@ class DoseUnit(StrEnum):
     SCOOP = "scoop"
     DROP = "drop"
     SACHET = "sachet"
+
+    @property
+    def is_measured(self) -> bool:
+        """Nobody eats one gram: like that of a food, its nutrition is then for 100 of them."""
+        return self in (DoseUnit.GRAM, DoseUnit.MILLILITER)
 
 
 @dataclass(frozen=True)
@@ -55,6 +61,7 @@ class SupplementChanges(TypedDict, total=False):
     intakes_per_day: int
     days_per_week: int
     timing: str | None
+    nutrition: Nutrition | None
 
 
 @dataclass(frozen=True)
@@ -74,6 +81,8 @@ class Supplement:
     # Such as "400 mg per capsule". Used in no calculation.
     strength: str | None = None
     timing: str | None = None
+    # Of one `dose_unit`, or of 100 g or 100 ml. Only for those that matter in a meal.
+    nutrition: Nutrition | None = None
 
     @property
     def dose(self) -> Dose:
@@ -83,17 +92,16 @@ class Supplement:
     def cleaned(self) -> Supplement:
         """Ready to be saved: tidies the texts and checks the rules."""
         _check_dose(self.dose)
-        name = _clean_text("name", self.name, 100)
-        if name is None:
-            raise InvalidInputError("The name cannot be empty.")
+        if self.nutrition is not None:
+            self.nutrition.check(for_100=self.dose_unit.is_measured)
         return replace(
             self,
-            name=name,
-            description=_clean_text("description", self.description, 2000),
+            name=clean_name(self.name),
+            description=clean_text("description", self.description, 2000),
             purchase_url=_clean_url(self.purchase_url),
-            affiliate_code=_clean_text("affiliate code", self.affiliate_code, 100),
-            strength=_clean_text("strength", self.strength, 100),
-            timing=_clean_text("timing", self.timing, 200),
+            affiliate_code=clean_text("affiliate code", self.affiliate_code, 100),
+            strength=clean_text("strength", self.strength, 100),
+            timing=clean_text("timing", self.timing, 200),
         )
 
     def edited(self, changes: SupplementChanges, today: date) -> Supplement:
@@ -114,6 +122,8 @@ class Supplement:
             dose_unit=unit,
             doses=self._doses_with(dose, unit),
             timing=changes.get("timing", self.timing),
+            # The former values were for the old unit.
+            nutrition=changes.get("nutrition", self.nutrition if unit == self.dose_unit else None),
         ).cleaned()
 
     def _doses_with(self, new: Dose, unit: DoseUnit) -> tuple[Dose, ...]:
@@ -126,9 +136,9 @@ class Supplement:
         return (*(dose for dose in self.doses if dose.starts_on != new.starts_on), new)
 
 
-def is_storable(quantity: Decimal) -> bool:
-    """Otherwise the database would refuse it, or round it without a word."""
-    return 0 < quantity <= MAX_QUANTITY and quantity == round(quantity, 3)
+def brought_by(nutrition: Nutrition, unit: DoseUnit, quantity: Decimal) -> Nutrition:
+    """What a quantity of a supplement brings, from its nutrition and its unit."""
+    return nutrition.times(quantity / HUNDRED if unit.is_measured else quantity)
 
 
 def _check_dose(dose: Dose) -> None:
@@ -144,17 +154,9 @@ def _check_dose(dose: Dose) -> None:
         raise InvalidDoseError(f"The number of days per week must be from 1 to {EVERY_DAY}.")
 
 
-def _clean_text(field: str, value: str | None, max_length: int) -> str | None:
-    """An empty text is the same as no text."""
-    text = (value or "").strip()
-    if len(text) > max_length:
-        raise InvalidInputError(f"The {field} must have at most {max_length} characters.")
-    return text or None
-
-
 def _clean_url(value: str | None) -> str | None:
     """Everyone sees this link: `javascript:` and the like would run code in their browser."""
-    url = _clean_text("purchase link", value, 2048)
+    url = clean_text("purchase link", value, 2048)
     if url is None:
         return None
     try:
