@@ -22,7 +22,7 @@ The backend follows a hexagonal architecture: business rules know nothing about 
 
 `lint-imports` checks that the domain imports no other layer and no framework, and that adapters do not import entrypoints. The contracts are in `pyproject.toml`; add any new framework to the forbidden list.
 
-The tables and the run-out calculation are described in [Database](database.md).
+The tables and the calculations, run-out date and nutrition, are described in [Database](database.md).
 
 ## Starting up
 
@@ -44,7 +44,11 @@ Leaving the block without `commit`, because of an error or an oversight, saves n
 
 To change something, a use case first reads it with `lock`. A simultaneous change waits for the end of this transaction, then starts from its result, so neither overwrites the other. `lock` raises `NotFoundError` if the row does not exist, or not any more.
 
-To lock several rows, start with the user, then the supplement, then the restock. PostgreSQL follows the same order when it deletes an account and everything that depends on it. In another order, two transactions could wait for each other, and one of them would fail.
+To lock several rows, start with the user, then the supplement, the restock, the food, the meal and the diet day, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
+
+A use case that relies on a row without changing it calls `hold` instead: the row can neither change nor disappear before the end of the transaction, but several transactions can hold it together. A meal holds its foods and supplements this way, so that no unit changes at the same time. `hold` leaves out the rows that do not exist: the use case decides what it means.
+
+`lock` does not refresh a row that the same unit of work already read. Read it with `lock` first, or in another unit of work.
 
 The repositories are attributes of the unit of work and share its transaction. They inherit from `SqlAlchemyRepository`, which provides `get`, `lock`, `add`, `update` and `delete`, and only describe how an entity becomes a row and back. `conflicts` gives the business error to raise when a unique constraint is broken. Use cases do not check before writing: two simultaneous requests would both find the e-mail address free.
 
@@ -141,6 +145,26 @@ A user records each purchase as a restock. `estimate_stock` then gives what is l
 Only the owner sees any of this: an admin does not. `MySupplement` adds the stock and the run-out date to the public fields, and only `GET /users/me/supplements` returns it.
 
 Recording a purchase locks its supplement, and so does changing the unit. Of two simultaneous requests, the second one therefore sees the first, and no quantity is ever read in another unit than its own.
+
+## Foods
+
+`GET /foods` searches the catalogue and the foods of the caller. Each word typed must be the start of a word of the name, in French or in English, in any order, whatever the case and the accents. A plural also finds its singular. The foods of the caller come first, then the names that start with the first word, then the shortest ones.
+
+`searchable` cleans both what is stored and what is typed. The catalogue was written with it, and a test compares them: changing this function takes a migration that writes `search_text` again.
+
+Nobody edits the catalogue, not even an admin. The food of someone else can appear in a public meal, but no search shows it, and nobody else can use it.
+
+## Meals and diet days
+
+A meal is read together with its foods and supplements, and a day with its meals. Their totals are properties of the domain (`Meal.totals`, `DietDay.totals`), computed at each read as [Database](database.md#nutrition) describes.
+
+Everyone can read them. A meal shows the name, the image, the unit and the nutrition of its supplements, never their doses or their stock. An admin can delete a meal or a day, but not edit it.
+
+A list sent in a `PATCH`, such as `foods`, replaces the whole list. When a list is not sent, it is not checked again: a meal that lost its last food can still be renamed.
+
+What a meal or a day refers to comes in the body of the request, so an unknown food answers 422 and not 404. The answer is the same for the food of someone else, which stays private.
+
+A new day comes last. `PUT /users/me/diet-days/order` receives all the days in their new order, and refuses a list that misses one: it was made before another change. Creating a day locks its owner, so two days created together never get the same position.
 
 ## Reminders and notifications
 
