@@ -36,6 +36,16 @@ class User:
     restock_reminders_enabled: bool = False
 
 
+@dataclass(frozen=True)
+class Profile:
+    """A user, and how much they share."""
+
+    user: User
+    supplements_count: int
+    meals_count: int
+    diet_days_count: int
+
+
 class ProfileChanges(TypedDict, total=False):
     """What users edit in their profile. A missing key changes nothing."""
 

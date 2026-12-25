@@ -9,6 +9,7 @@ from src.domain.model.stock import Stock
 from src.domain.model.supplement import EVERY_DAY, DoseUnit, Supplement
 from src.domain.services.images import ImageService
 from src.entrypoints.api.schemas.base import RequestBody
+from src.entrypoints.api.schemas.nutrition import NutritionRequest, NutritionResponse
 
 NAME = "1 to 100 characters"
 DESCRIPTION = "At most 2000 characters"
@@ -20,6 +21,10 @@ DOSE_UNIT = "What the doses and the stock are counted in"
 INTAKES_PER_DAY = "Number of intakes on a day it is taken, from 1 to 100"
 DAYS_PER_WEEK = "Number of days it is taken each week, from 1 to 7"
 TIMING = "Free text such as the moments of the day, at most 200 characters"
+NUTRITION = (
+    "What it brings to a meal: for one `dose_unit`, or for 100 g or 100 ml when it is counted in"
+    " grams or in milliliters. `null` when it does not matter."
+)
 
 
 class CreateSupplementRequest(RequestBody):
@@ -47,6 +52,7 @@ class CreateSupplementRequest(RequestBody):
     affiliate_code: str | None = Field(default=None, description=AFFILIATE_CODE)
     strength: str | None = Field(default=None, description=STRENGTH)
     timing: str | None = Field(default=None, description=TIMING)
+    nutrition: NutritionRequest | None = Field(default=None, description=NUTRITION)
 
 
 class EditSupplementRequest(RequestBody):
@@ -62,6 +68,7 @@ class EditSupplementRequest(RequestBody):
     affiliate_code: str | MISSING | None = Field(default=MISSING, description=AFFILIATE_CODE)
     strength: str | MISSING | None = Field(default=MISSING, description=STRENGTH)
     timing: str | MISSING | None = Field(default=MISSING, description=TIMING)
+    nutrition: NutritionRequest | MISSING | None = Field(default=MISSING, description=NUTRITION)
 
 
 class SupplementResponse(BaseModel):
@@ -80,9 +87,11 @@ class SupplementResponse(BaseModel):
     intakes_per_day: int
     days_per_week: int
     timing: str | None
+    nutrition: NutritionResponse | None = Field(description=NUTRITION)
 
     @classmethod
     def of(cls, supplement: Supplement, images: ImageService) -> Self:
+        nutrition = supplement.nutrition
         return cls(
             id=supplement.id,
             owner_id=supplement.owner_id,
@@ -98,6 +107,7 @@ class SupplementResponse(BaseModel):
             intakes_per_day=supplement.dose.intakes_per_day,
             days_per_week=supplement.dose.days_per_week,
             timing=supplement.timing,
+            nutrition=None if nutrition is None else NutritionResponse.of(nutrition),
         )
 
 

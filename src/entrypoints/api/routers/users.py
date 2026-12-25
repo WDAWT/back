@@ -25,7 +25,8 @@ async def browse_users(services: Services, limit: Limit = 20, offset: Offset = 0
     """Sorted by username."""
     page = await services.users.browse(limit, offset)
     return UsersPage(
-        items=[UserSummary.of(user, services.images) for user in page.items], total=page.total
+        items=[UserSummary.of(profile, services.images) for profile in page.items],
+        total=page.total,
     )
 
 
@@ -35,7 +36,7 @@ async def browse_users(services: Services, limit: Limit = 20, offset: Offset = 0
 @router.get("/me", summary="Read your own profile", responses={401: ERROR})
 async def read_my_profile(user: CurrentUser, services: Services) -> MyProfile:
     """Contains what only you can see, such as your e-mail address."""
-    return MyProfile.of(user, services.images)
+    return MyProfile.of(await services.users.profile(user.id), services.images)
 
 
 @router.patch("/me", summary="Edit your profile", responses={401: ERROR, 409: ERROR})
@@ -43,8 +44,8 @@ async def edit_my_profile(
     body: EditProfileRequest, user: CurrentUser, services: Services
 ) -> MyProfile:
     """Only changes the fields you send."""
-    changed = await services.users.update(user.id, **body.model_dump())
-    return MyProfile.of(changed, services.images)
+    await services.users.update(user.id, **body.model_dump())
+    return MyProfile.of(await services.users.profile(user.id), services.images)
 
 
 @router.delete(
@@ -119,7 +120,7 @@ async def delete_background(user: CurrentUser, services: Services) -> None:
 
 @router.get("/{user_id}", summary="Read the profile of a user", responses={404: ERROR})
 async def read_profile(user_id: UUID, services: Services) -> PublicProfile:
-    return PublicProfile.of(await services.users.get(user_id), services.images)
+    return PublicProfile.of(await services.users.profile(user_id), services.images)
 
 
 @router.delete(

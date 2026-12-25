@@ -32,6 +32,7 @@ COMPLETE = MAGNESIUM | {
     "affiliate_code": "ALICE10",
     "strength": "400 mg par gélule",
     "timing": "au réveil et au coucher",
+    "nutrition": {"energy_kcal": 4.5, "carbs": 1, "protein": 0.125, "fiber": None, "fat": 0},
 }
 
 
@@ -88,6 +89,7 @@ async def test_only_the_name_and_the_dose_are_required(
         "affiliate_code": None,
         "strength": None,
         "timing": None,
+        "nutrition": None,
     }
 
 
@@ -261,6 +263,51 @@ async def test_a_file_that_is_not_an_image_is_refused(
 
     assert (response.status_code, response.json()["code"]) == (422, "invalid_image")
     assert (await client.get(path(created))).json() == created
+
+
+async def test_the_nutrition_of_a_supplement(client: httpx.AsyncClient, alice: Headers) -> None:
+    created = await add_supplement(client, alice)
+    nutrition = {"energy_kcal": 113, "carbs": 1.5, "protein": 24, "fiber": None, "fat": 1.2}
+
+    async def edit(**changes: object) -> httpx.Response:
+        return await client.patch(path(created), json=changes, headers=alice)
+
+    assert (await edit(nutrition=nutrition)).json() == created | {"nutrition": nutrition}
+    for wrong, code in (
+        ({"energy_kcal": 113}, "validation_error"),
+        (nutrition | {"protein": None}, "validation_error"),
+        (nutrition | {"protein": -1}, "invalid_nutrition"),
+        (nutrition | {"fat": 0.0001}, "invalid_nutrition"),
+    ):
+        adding = await client.post(
+            f"{API}/supplements", json=MAGNESIUM | {"nutrition": wrong}, headers=alice
+        )
+        for response in (adding, await edit(nutrition=wrong)):
+            assert (response.status_code, response.json()["code"]) == (422, code)
+    assert (await client.get(path(created))).json() == created | {"nutrition": nutrition}
+
+    # Another unit erases the values, or takes the new ones.
+    assert (await edit(dose_unit="sachet")).json()["nutrition"] is None
+    changed = await edit(dose_unit="scoop", nutrition=nutrition)
+    assert changed.json()["nutrition"] == nutrition
+    assert (await edit(nutrition=None)).json()["nutrition"] is None
+
+
+async def test_the_unit_is_locked_once_a_meal_uses_the_supplement(
+    client: httpx.AsyncClient, alice: Headers
+) -> None:
+    created = await add_supplement(client, alice)
+    supplements = [{"supplement_id": created["id"], "quantity": 2}]
+    meal = await client.post(
+        f"{API}/meals", json={"name": "Bedtime", "supplements": supplements}, headers=alice
+    )
+
+    refused = await client.patch(path(created), json={"dose_unit": "gram"}, headers=alice)
+
+    assert (refused.status_code, refused.json()["code"]) == (409, "dose_unit_in_use")
+    await client.delete(f"{API}/meals/{meal.json()['id']}", headers=alice)
+    accepted = await client.patch(path(created), json={"dose_unit": "gram"}, headers=alice)
+    assert accepted.status_code == 200
 
 
 @pytest.fixture

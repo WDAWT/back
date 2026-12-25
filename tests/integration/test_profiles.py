@@ -45,7 +45,14 @@ async def test_what_everyone_sees_and_what_only_the_owner_sees(
     public = await client.get(f"{USERS}/{mine.json()['id']}")
 
     # The exact lists. Before adding a public field, make sure that everyone may read it.
-    shown = {"id": mine.json()["id"], "username": "Alice", "avatar_url": avatar}
+    shown = {
+        "id": mine.json()["id"],
+        "username": "Alice",
+        "avatar_url": avatar,
+        "supplements_count": 0,
+        "meals_count": 0,
+        "diet_days_count": 0,
+    }
     assert page.json() == {"items": [shown], "total": 1}
     assert public.json() == shown | {"background_url": background}
     assert mine.json() == public.json() | {

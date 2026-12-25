@@ -7,12 +7,13 @@ import pytest
 
 from src.domain.exceptions import InvalidUsernameError, NotFoundError, UsernameTakenError
 from src.domain.model.image import ImageSlot
-from src.domain.model.user import ProfileChanges, Role, User
+from src.domain.model.user import Profile, ProfileChanges, Role, User
 from src.domain.services.images import ImageService
 from src.domain.services.users import UserService
 from tests.fakes.clock import FakeClock
 from tests.fakes.images import FakeImageConverter, InMemoryImageStorage
 from tests.fakes.unit_of_work import InMemoryUnitOfWork
+from tests.unit.helpers import a_meal, a_supplement
 
 
 @pytest.fixture
@@ -195,12 +196,31 @@ async def test_an_unknown_user(users: UserService, alice: User) -> None:
 
     for action in (
         users.get(unknown),
+        users.profile(unknown),
         users.update(unknown, username="Nobody"),
         users.delete_avatar(unknown),
         users.delete(unknown),
     ):
         with pytest.raises(NotFoundError, match="User not found"):
             await action
+
+
+async def test_a_profile_says_how_much_its_user_shares(
+    users: UserService, work: InMemoryUnitOfWork, clock: FakeClock, alice: User
+) -> None:
+    bob = saved(work, clock, "Bob")
+    magnesium, zinc = a_supplement(alice), a_supplement(alice)
+    work.saved_supplements = {each.id: each for each in (magnesium, zinc, a_supplement(bob))}
+    lunch = a_meal(alice)
+    work.saved_meals = {lunch.id: lunch}
+
+    assert await users.profile(alice.id) == Profile(
+        alice, supplements_count=2, meals_count=1, diet_days_count=0
+    )
+    assert (await users.browse(limit=10, offset=0)).items == [
+        await users.profile(alice.id),
+        Profile(bob, supplements_count=1, meals_count=0, diet_days_count=0),
+    ]
 
 
 async def test_browsing_goes_through_everyone_in_order(
@@ -211,7 +231,7 @@ async def test_browsing_goes_through_everyone_in_order(
 
     pages = [await users.browse(limit=2, offset=offset) for offset in (0, 2, 4, 6)]
 
-    assert [[user.username for user in page.items] for page in pages] == [
+    assert [[profile.user.username for profile in page.items] for page in pages] == [
         ["Alice", "bob"],
         ["carol", "Dave"],
         ["Eve"],

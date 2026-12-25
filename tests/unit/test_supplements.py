@@ -8,13 +8,16 @@ from uuid import uuid4
 import pytest
 
 from src.domain.exceptions import (
+    DoseUnitInUseError,
     ForbiddenError,
     InvalidDoseError,
     InvalidInputError,
+    InvalidNutritionError,
     InvalidPurchaseUrlError,
     NotFoundError,
 )
 from src.domain.model.image import ImageSlot, supplement_prefix
+from src.domain.model.nutrition import Nutrition
 from src.domain.model.supplement import Dose, DoseUnit, Supplement, SupplementChanges
 from src.domain.model.user import User
 from src.domain.services.images import ImageService
@@ -22,9 +25,10 @@ from src.domain.services.supplements import SupplementService
 from tests.fakes.clock import FakeClock
 from tests.fakes.images import FakeImageConverter, InMemoryImageStorage
 from tests.fakes.unit_of_work import InMemoryUnitOfWork
-from tests.unit.helpers import ADMIN, ALICE, BOB
+from tests.unit.helpers import ADMIN, ALICE, BOB, RICE, a_meal
 
 DAY = timedelta(days=1)
+WHEY = Nutrition(Decimal(113), carbs=Decimal("1.5"), protein=Decimal(24), fat=Decimal("1.2"))
 
 
 @pytest.fixture
@@ -290,6 +294,79 @@ async def test_changing_the_unit_erases_the_previous_doses(
 
     assert edited.dose_unit == DoseUnit.GRAM
     assert edited.doses == (Dose(clock.today(), Decimal(3), intakes_per_day=2, days_per_week=7),)
+
+
+async def test_the_nutrition_is_optional(supplements: SupplementService) -> None:
+    whey = await supplements.create(
+        ALICE,
+        name="Whey",
+        dose_amount=Decimal(1),
+        dose_unit=DoseUnit.SCOOP,
+        intakes_per_day=1,
+        days_per_week=7,
+        nutrition=WHEY,
+    )
+    assert whey.nutrition == WHEY
+
+    renamed = await supplements.update(ALICE, whey.id, name="Whey vanilla")
+    corrected = await supplements.update(ALICE, whey.id, nutrition=replace(WHEY, fiber=Decimal(0)))
+    cleared = await supplements.update(ALICE, whey.id, nutrition=None)
+
+    assert renamed.nutrition == WHEY
+    assert corrected.nutrition == replace(WHEY, fiber=Decimal(0))
+    assert cleared.nutrition is None
+
+
+async def test_100_g_of_a_supplement_follow_the_limits_of_a_food(
+    supplements: SupplementService, work: InMemoryUnitOfWork
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    a_big_sachet = replace(WHEY, energy_kcal=Decimal(1200), carbs=Decimal(250))
+
+    with pytest.raises(InvalidNutritionError):
+        await supplements.update(ALICE, magnesium.id, nutrition=replace(WHEY, fat=Decimal(-1)))
+    for unit in (DoseUnit.GRAM, DoseUnit.MILLILITER):
+        with pytest.raises(InvalidNutritionError):
+            await supplements.update(ALICE, magnesium.id, dose_unit=unit, nutrition=a_big_sachet)
+    assert work.saved_supplements == {magnesium.id: magnesium}
+
+    edited = await supplements.update(
+        ALICE, magnesium.id, dose_unit=DoseUnit.SACHET, nutrition=a_big_sachet
+    )
+    assert edited.nutrition == a_big_sachet
+
+
+async def test_changing_the_unit_erases_the_nutrition_unless_it_is_sent_again(
+    supplements: SupplementService,
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    await supplements.update(ALICE, magnesium.id, nutrition=WHEY)
+
+    same_unit = await supplements.update(ALICE, magnesium.id, dose_unit=DoseUnit.CAPSULE)
+    in_grams = await supplements.update(ALICE, magnesium.id, dose_unit=DoseUnit.GRAM)
+    in_scoops = await supplements.update(
+        ALICE, magnesium.id, dose_unit=DoseUnit.SCOOP, nutrition=WHEY
+    )
+
+    assert same_unit.nutrition == WHEY
+    assert in_grams.nutrition is None
+    assert in_scoops.nutrition == WHEY
+
+
+async def test_the_unit_is_locked_once_a_meal_uses_the_supplement(
+    supplements: SupplementService, work: InMemoryUnitOfWork
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    meal = a_meal(ALICE, foods=[(RICE, 100)], supplements=[(magnesium, 2)])
+    work.saved_foods, work.saved_meals = {RICE.id: RICE}, {meal.id: meal}
+
+    with pytest.raises(DoseUnitInUseError):
+        await supplements.update(ALICE, magnesium.id, dose_unit=DoseUnit.GRAM)
+    edited = await supplements.update(ALICE, magnesium.id, nutrition=WHEY, dose_amount=Decimal(3))
+    assert edited.dose.amount == 3
+
+    await supplements.delete(ALICE, magnesium.id)
+    assert work.saved_meals[meal.id].supplements == ()
 
 
 @pytest.mark.parametrize("stranger", [BOB, ADMIN], ids=["user", "admin"])

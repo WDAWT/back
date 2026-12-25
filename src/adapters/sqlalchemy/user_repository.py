@@ -1,13 +1,30 @@
+from collections.abc import Collection
 from typing import ClassVar
+from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import ScalarSelect, Select, func, select
 
-from src.adapters.sqlalchemy.models import UserRow
+from src.adapters.sqlalchemy.models import DietDayRow, MealRow, SupplementRow, UserRow
 from src.adapters.sqlalchemy.repository import SqlAlchemyRepository
 from src.domain.exceptions import EmailTakenError, UsernameTakenError
 from src.domain.model.page import Page
-from src.domain.model.user import Role, User
+from src.domain.model.user import Profile, Role, User
 from src.domain.ports.user_repository import UserRepository
+
+
+def _count(row_type: type[SupplementRow | MealRow | DietDayRow]) -> ScalarSelect[int]:
+    """How many of them each user of the query has."""
+    return (
+        select(func.count())
+        .select_from(row_type)
+        .where(row_type.owner_id == UserRow.id)
+        .correlate(UserRow)
+        .scalar_subquery()
+    )
+
+
+# The numbers come with the users, so a page takes the same queries whatever its length.
+_PROFILES = select(UserRow, _count(SupplementRow), _count(MealRow), _count(DietDayRow))
 
 
 class SqlAlchemyUserRepository(SqlAlchemyRepository[User, UserRow], UserRepository):
@@ -22,13 +39,27 @@ class SqlAlchemyUserRepository(SqlAlchemyRepository[User, UserRow], UserReposito
         row = await self._session.scalar(select(UserRow).where(UserRow.email == email))
         return None if row is None else self._to_entity(row)
 
-    async def page(self, limit: int, offset: int) -> Page[User]:
+    async def get_all(self, user_ids: Collection[UUID]) -> list[User]:
+        rows = await self._session.scalars(select(UserRow).where(UserRow.id.in_(user_ids)))
+        return [self._to_entity(row) for row in rows]
+
+    async def profile(self, user_id: UUID) -> Profile | None:
+        found = await self._read_profiles(_PROFILES.where(UserRow.id == user_id))
+        return found[0] if found else None
+
+    async def page(self, limit: int, offset: int) -> Page[Profile]:
         # Two users cannot have the same lowercase name, so the order never changes between pages.
-        rows = await self._session.scalars(
-            select(UserRow).order_by(func.lower(UserRow.username)).limit(limit).offset(offset)
+        profiles = await self._read_profiles(
+            _PROFILES.order_by(func.lower(UserRow.username)).limit(limit).offset(offset)
         )
         total = await self._session.execute(select(func.count()).select_from(UserRow))
-        return Page([self._to_entity(row) for row in rows], total.scalar_one())
+        return Page(profiles, total.scalar_one())
+
+    async def _read_profiles(self, statement: Select[UserRow, int, int, int]) -> list[Profile]:
+        return [
+            Profile(self._to_entity(user), supplements, meals, diet_days)
+            for user, supplements, meals, diet_days in await self._session.execute(statement)
+        ]
 
     def _to_row(self, entity: User) -> UserRow:
         return UserRow(

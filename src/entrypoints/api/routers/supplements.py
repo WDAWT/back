@@ -6,6 +6,7 @@ from fastapi import APIRouter
 from src.entrypoints.api.deps import CurrentUser, Services
 from src.entrypoints.api.errors import ErrorResponse
 from src.entrypoints.api.schemas.image import ImageResponse
+from src.entrypoints.api.schemas.nutrition import with_nutrition
 from src.entrypoints.api.schemas.supplement import (
     CreateSupplementRequest,
     EditSupplementRequest,
@@ -57,7 +58,7 @@ async def create_supplement(
     body: CreateSupplementRequest, user: CurrentUser, services: Services
 ) -> SupplementResponse:
     """Only the name and the dose are required. Add the image afterwards, with its own route."""
-    supplement = await services.supplements.create(user, **body.model_dump())
+    supplement = await services.supplements.create(user, **with_nutrition(body))
     return SupplementResponse.of(supplement, services.images)
 
 
@@ -72,9 +73,10 @@ async def edit_supplement(
     """Send only what changes. `null` clears an optional field.
 
     A new dose applies from today: the days already past keep the previous one. The unit cannot
-    change once you have recorded a purchase.
+    change once you have recorded a purchase, or once a meal uses this supplement. When it changes,
+    send the nutrition again: the former values are erased.
     """
-    supplement = await services.supplements.update(user, supplement_id, **body.model_dump())
+    supplement = await services.supplements.update(user, supplement_id, **with_nutrition(body))
     return SupplementResponse.of(supplement, services.images)
 
 
@@ -85,7 +87,10 @@ async def edit_supplement(
     responses={401: ERROR, 403: ERROR, 404: ERROR},
 )
 async def delete_supplement(supplement_id: UUID, user: CurrentUser, services: Services) -> None:
-    """Also deletes its image and its restocks. An admin can delete those of others."""
+    """Also deletes its image and its restocks, and removes it from your meals.
+
+    An admin can delete those of others.
+    """
     await services.supplements.delete(user, supplement_id)
 
 

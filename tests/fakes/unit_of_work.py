@@ -1,17 +1,24 @@
 """A database in memory, with the same promises as the real one."""
 
+from collections.abc import Collection, Sequence
 from dataclasses import replace
 from datetime import datetime
 from typing import Self
 from uuid import UUID
 
 from src.domain.exceptions import EmailTakenError, NotFoundError, UsernameTakenError
+from src.domain.model.diet_day import DayMeal, DietDay, in_order
+from src.domain.model.food import Food
+from src.domain.model.meal import Meal, MealFood, MealSupplement
 from src.domain.model.notification import Notification
 from src.domain.model.page import Page
 from src.domain.model.restock import Restock
 from src.domain.model.supplement import Supplement
 from src.domain.model.token import RefreshToken
-from src.domain.model.user import User
+from src.domain.model.user import Profile, User
+from src.domain.ports.diet_day_repository import DietDayRepository
+from src.domain.ports.food_repository import FoodRepository
+from src.domain.ports.meal_repository import MealRepository
 from src.domain.ports.notification_repository import NotificationRepository
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
 from src.domain.ports.restock_repository import RestockRepository
@@ -21,8 +28,15 @@ from src.domain.ports.user_repository import UserRepository
 
 
 class InMemoryUserRepository(UserRepository):
-    def __init__(self, users: dict[UUID, User]) -> None:
+    def __init__(
+        self,
+        users: dict[UUID, User],
+        supplements: dict[UUID, Supplement],
+        meals: dict[UUID, Meal],
+        diet_days: dict[UUID, DietDay],
+    ) -> None:
         self._users = users
+        self._owned = supplements, meals, diet_days
 
     async def get(self, user_id: UUID) -> User | None:
         return self._users.get(user_id)
@@ -46,9 +60,22 @@ class InMemoryUserRepository(UserRepository):
     async def update(self, user: User) -> None:
         await self.add(user)
 
-    async def page(self, limit: int, offset: int) -> Page[User]:
+    async def get_all(self, user_ids: Collection[UUID]) -> list[User]:
+        return [user for user in self._users.values() if user.id in user_ids]
+
+    async def profile(self, user_id: UUID) -> Profile | None:
+        user = self._users.get(user_id)
+        return None if user is None else self._profile(user)
+
+    async def page(self, limit: int, offset: int) -> Page[Profile]:
         users = sorted(self._users.values(), key=lambda user: user.username.lower())
-        return Page(users[offset : offset + limit], len(users))
+        return Page([self._profile(user) for user in users[offset : offset + limit]], len(users))
+
+    def _profile(self, user: User) -> Profile:
+        supplements, meals, diet_days = [
+            sum(each.owner_id == user.id for each in owned.values()) for owned in self._owned
+        ]
+        return Profile(user, supplements, meals, diet_days)
 
     async def delete(self, user_id: UUID) -> None:
         self._users.pop(user_id, None)
@@ -91,7 +118,9 @@ class InMemorySupplementRepository(SupplementRepository):
         users: dict[UUID, User],
         restocks: dict[UUID, Restock],
         notifications: dict[UUID, Notification],
+        meals: dict[UUID, Meal],
     ) -> None:
+        self._meals = meals
         self._supplements = supplements
         self._users = users
         self._restocks = restocks
@@ -104,6 +133,9 @@ class InMemorySupplementRepository(SupplementRepository):
         if supplement_id not in self._supplements:
             raise NotFoundError("Supplement not found")
         return self._supplements[supplement_id]
+
+    async def hold(self, supplement_ids: Collection[UUID]) -> list[Supplement]:
+        return [each for each in self._supplements.values() if each.id in supplement_ids]
 
     async def of_owner(self, owner_id: UUID) -> list[Supplement]:
         return [each for each in self._supplements.values() if each.owner_id == owner_id]
@@ -129,6 +161,9 @@ class InMemorySupplementRepository(SupplementRepository):
         for notification in list(self._notifications.values()):
             if notification.supplement_id == supplement_id:
                 del self._notifications[notification.id]
+        for meal in list(self._meals.values()):
+            left = tuple(each for each in meal.supplements if each.supplement_id != supplement_id)
+            self._meals[meal.id] = replace(meal, supplements=left)
 
 
 class InMemoryRestockRepository(RestockRepository):
@@ -206,6 +241,156 @@ class InMemoryNotificationRepository(NotificationRepository):
         self._notifications.pop(notification_id, None)
 
 
+class InMemoryFoodRepository(FoodRepository):
+    def __init__(self, foods: dict[UUID, Food], meals: dict[UUID, Meal]) -> None:
+        self._foods = foods
+        self._meals = meals
+
+    async def lock(self, food_id: UUID) -> Food:
+        if food_id not in self._foods:
+            raise NotFoundError("Food not found")
+        return self._foods[food_id]
+
+    async def hold(self, food_ids: Collection[UUID]) -> list[Food]:
+        return [food for food in self._foods.values() if food.id in food_ids]
+
+    async def of_owner(self, owner_id: UUID) -> list[Food]:
+        return [food for food in self._foods.values() if food.owner_id == owner_id]
+
+    async def search(
+        self, words: Sequence[Collection[str]], owner_id: UUID, limit: int
+    ) -> list[Food]:
+        found = [
+            food
+            for food in self._foods.values()
+            if food.owner_id in (None, owner_id)
+            and all(any(f" {form}" in f" {food.search_text}" for form in forms) for forms in words)
+        ]
+        return found[:limit]
+
+    async def add(self, food: Food) -> None:
+        self._foods[food.id] = food
+
+    async def update(self, food: Food) -> None:
+        self._foods[food.id] = food
+
+    async def delete(self, food_id: UUID) -> None:
+        self._foods.pop(food_id, None)
+        for meal in list(self._meals.values()):
+            left = tuple(each for each in meal.foods if each.food.id != food_id)
+            self._meals[meal.id] = replace(meal, foods=left)
+
+
+class InMemoryMealRepository(MealRepository):
+    """Reads the foods and the supplements as they are now, like the real one."""
+
+    def __init__(
+        self,
+        meals: dict[UUID, Meal],
+        foods: dict[UUID, Food],
+        supplements: dict[UUID, Supplement],
+        diet_days: dict[UUID, DietDay],
+    ) -> None:
+        self._meals = meals
+        self._foods = foods
+        self._supplements = supplements
+        self._diet_days = diet_days
+
+    async def get(self, meal_id: UUID) -> Meal | None:
+        return self.read(self._meals[meal_id]) if meal_id in self._meals else None
+
+    async def lock(self, meal_id: UUID) -> Meal:
+        if meal_id not in self._meals:
+            raise NotFoundError("Meal not found")
+        return self.read(self._meals[meal_id])
+
+    async def hold(self, meal_ids: Collection[UUID]) -> list[Meal]:
+        return [self.read(meal) for meal in self._meals.values() if meal.id in meal_ids]
+
+    async def of_owner(self, owner_id: UUID) -> list[Meal]:
+        return [self.read(meal) for meal in self._meals.values() if meal.owner_id == owner_id]
+
+    async def use_food(self, food_id: UUID) -> bool:
+        return any(each.food.id == food_id for meal in self._meals.values() for each in meal.foods)
+
+    async def use_supplement(self, supplement_id: UUID) -> bool:
+        return any(
+            each.supplement_id == supplement_id
+            for meal in self._meals.values()
+            for each in meal.supplements
+        )
+
+    async def add(self, meal: Meal) -> None:
+        self._meals[meal.id] = meal
+
+    async def update(self, meal: Meal) -> None:
+        self._meals[meal.id] = meal
+
+    async def delete(self, meal_id: UUID) -> None:
+        self._meals.pop(meal_id, None)
+        for day in list(self._diet_days.values()):
+            left = tuple(each for each in day.meals if each.meal.id != meal_id)
+            self._diet_days[day.id] = replace(day, meals=left)
+
+    def read(self, meal: Meal) -> Meal:
+        return replace(
+            meal,
+            foods=tuple(MealFood(self._foods[each.food.id], each.quantity) for each in meal.foods),
+            supplements=tuple(
+                MealSupplement.of(self._supplements[each.supplement_id], each.quantity)
+                for each in meal.supplements
+            ),
+        )
+
+
+class InMemoryDietDayRepository(DietDayRepository):
+    """Reads the meals as they are now, like the real one."""
+
+    def __init__(self, diet_days: dict[UUID, DietDay], meals: InMemoryMealRepository) -> None:
+        self._diet_days = diet_days
+        self._meals = meals
+
+    async def get(self, diet_day_id: UUID) -> DietDay | None:
+        if diet_day_id not in self._diet_days:
+            return None
+        return await self._read(self._diet_days[diet_day_id])
+
+    async def lock(self, diet_day_id: UUID) -> DietDay:
+        if diet_day_id not in self._diet_days:
+            raise NotFoundError("Diet day not found")
+        return await self._read(self._diet_days[diet_day_id])
+
+    async def lock_all(self, owner_id: UUID) -> list[DietDay]:
+        return await self.of_owner(owner_id)
+
+    async def of_owner(self, owner_id: UUID) -> list[DietDay]:
+        days = [day for day in self._diet_days.values() if day.owner_id == owner_id]
+        return [await self._read(day) for day in sorted(days, key=lambda day: day.position)]
+
+    async def last_position(self, owner_id: UUID) -> int:
+        return max((day.position for day in await self.of_owner(owner_id)), default=0)
+
+    async def latest(self, limit: int, exclude_owner_id: UUID | None) -> list[DietDay]:
+        days = [day for day in self._diet_days.values() if day.owner_id != exclude_owner_id]
+        newest_first = sorted(days, key=lambda day: day.created_at, reverse=True)
+        return [await self._read(day) for day in newest_first[:limit]]
+
+    async def add(self, diet_day: DietDay) -> None:
+        self._diet_days[diet_day.id] = diet_day
+
+    async def update(self, diet_day: DietDay) -> None:
+        self._diet_days[diet_day.id] = diet_day
+
+    async def delete(self, diet_day_id: UUID) -> None:
+        self._diet_days.pop(diet_day_id, None)
+
+    async def _read(self, day: DietDay) -> DietDay:
+        meals = {meal.id: meal for meal in await self._meals.hold([m.meal.id for m in day.meals])}
+        return replace(
+            day, meals=in_order([DayMeal(each.time, meals[each.meal.id]) for each in day.meals])
+        )
+
+
 class InMemoryUnitOfWork(UnitOfWork):
     """Forgets everything that is not committed."""
 
@@ -215,19 +400,30 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_supplements: dict[UUID, Supplement] = {}
         self.saved_restocks: dict[UUID, Restock] = {}
         self.saved_notifications: dict[UUID, Notification] = {}
+        self.saved_foods: dict[UUID, Food] = {}
+        self.saved_meals: dict[UUID, Meal] = {}
+        self.saved_diet_days: dict[UUID, DietDay] = {}
 
     async def __aenter__(self) -> Self:
         self._users, self._tokens = dict(self.saved_users), dict(self.saved_tokens)
         self._supplements = dict(self.saved_supplements)
         self._restocks = dict(self.saved_restocks)
         self._notifications = dict(self.saved_notifications)
-        self.users = InMemoryUserRepository(self._users)
+        self._foods = dict(self.saved_foods)
+        self._meals, self._diet_days = dict(self.saved_meals), dict(self.saved_diet_days)
+        self.users = InMemoryUserRepository(
+            self._users, self._supplements, self._meals, self._diet_days
+        )
         self.refresh_tokens = InMemoryRefreshTokenRepository(self._tokens)
         self.supplements = InMemorySupplementRepository(
-            self._supplements, self._users, self._restocks, self._notifications
+            self._supplements, self._users, self._restocks, self._notifications, self._meals
         )
         self.restocks = InMemoryRestockRepository(self._restocks, self._supplements)
         self.notifications = InMemoryNotificationRepository(self._notifications)
+        self.foods = InMemoryFoodRepository(self._foods, self._meals)
+        meals = InMemoryMealRepository(self._meals, self._foods, self._supplements, self._diet_days)
+        self.meals = meals
+        self.diet_days = InMemoryDietDayRepository(self._diet_days, meals)
         return self
 
     async def __aexit__(self, *error: object) -> None: ...
@@ -237,3 +433,5 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_supplements = self._supplements
         self.saved_restocks = self._restocks
         self.saved_notifications = self._notifications
+        self.saved_foods = self._foods
+        self.saved_meals, self.saved_diet_days = self._meals, self._diet_days
