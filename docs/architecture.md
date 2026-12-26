@@ -44,7 +44,9 @@ Leaving the block without `commit`, because of an error or an oversight, saves n
 
 To change something, a use case first reads it with `lock`. A simultaneous change waits for the end of this transaction, then starts from its result, so neither overwrites the other. `lock` raises `NotFoundError` if the row does not exist, or not any more.
 
-To lock several rows, start with the user, then the supplement, the restock, the food, the meal, the diet day, the feedback post and its votes, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
+To read something and the right to read it, a use case starts with `snapshot`: everything it reads is then as it was at one same moment.
+
+To lock several rows, start with the user, then the supplement, the restock, the food, the meal, the diet day, the feedback post and its votes, the health entry, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
 
 Changing or deleting something that a meal or a day contains starts with the lock of its owner. Deleting a food also deletes its rows in the meals: without this lock, a meal saved at the same time could write them again.
 
@@ -219,6 +221,31 @@ Once someone works on a post, its text is the only trace of what was asked, so i
 Nobody votes for their own post. The votes are counted at each read. They stay when a post is done or declined, and nobody can add or take back one any more. Those of a deleted account still go. A vote holds the post, so it cannot arrive after it was closed.
 
 Deleting an account deletes its `pending` and `declined` posts. The others stay without a name. `delete_all` locks everything that is about to go in the same order: two members who voted for each other can leave at the same time.
+
+## Health entries
+
+A member fills in an entry for each day or for each week, depending on their `health_frequency`. `open_periods` gives what can still be filled in: today and the 6 days before, or this week and the previous one. `GET /users/me/health-periods` lists them with their entries, so the front end neither computes dates nor guesses what is missing.
+
+A new frequency applies right away, and the former entries stay as they are. Creating an entry locks its owner, so the frequency that counts is the one that is saved. Of two entries for the same period, the database refuses the second one, with `health_entry_exists`.
+
+Only the owner writes an entry, corrects it or deletes it, whatever its age. An admin has no right of their own here: they read the shared entries, like any member.
+
+`health_shared` decides who reads:
+
+| | Shared | Private |
+|---|---|---|
+| Its owner | everything | everything |
+| Another member, or an admin | everything | nothing: 403 `health_private` for the list, 404 for an entry |
+| A visitor | nothing: 401 | nothing: 401 |
+
+- No entry has a visibility of its own, so changing the setting hides or shows the whole history at once.
+- The setting is read at each request, in the same `snapshot` as the entries. Otherwise, a request could join the sharing of one moment with the entries of another, and let out what their owner writes just after they stop sharing.
+- The list is refused before any entry is read. Otherwise, the time of the answer would tell how many there are.
+- A private entry gives the same answer as one that does not exist, after the same number of queries.
+- The public profile gives neither the setting nor the number of entries. Only the list does, to those who can read it.
+- `repr(HealthEntry)` contains no answer, because it can end up in the logs. The errors of the API name the field, never its value.
+
+This feature is called `health_entries` everywhere. `health` alone is the state of the API, for the probes.
 
 ## Reminders and notifications
 
