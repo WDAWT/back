@@ -59,8 +59,8 @@ class UserRow(Base):
     avatar_key: Mapped[str | None] = mapped_column(String(255))
     background_key: Mapped[str | None] = mapped_column(String(255))
     restock_reminders_enabled: Mapped[bool]
-    # The only two defaults of the schema: during a deployment, the previous version still creates
-    # accounts without knowing these columns.
+    # With the kind of a day, the only defaults of the schema: during a deployment, the previous
+    # version still creates accounts without knowing these columns.
     health_frequency: Mapped[str] = mapped_column(String(20), server_default="daily")
     health_shared: Mapped[bool] = mapped_column(server_default=true())
     # Empty until the owner opens the link sent to the address.
@@ -300,6 +300,85 @@ class MealSupplementRow(Base):
     __mapper_args__ = MAY_BE_GONE
 
 
+class WorkoutRow(Base):
+    __tablename__ = "workouts"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str | None] = mapped_column(String(2000))
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (CheckConstraint("name <> ''", name="name_not_empty"),)
+
+
+class WorkoutTaskRow(Base):
+    """One or more exercises done in one way. The method says what else it holds."""
+
+    __tablename__ = "workout_tasks"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    workout_id: Mapped[UUID] = mapped_column(ForeignKey("workouts.id", ondelete="CASCADE"))
+    position: Mapped[int]
+    method: Mapped[str] = mapped_column(String(20))
+    # Both for a group of exercises only, whose sets have no rest of their own.
+    rounds: Mapped[int | None]
+    rest_seconds: Mapped[int | None]
+
+    __table_args__ = (
+        # Its index also serves the foreign key.
+        UniqueConstraint("workout_id", "position"),
+        CheckConstraint("position >= 1", name="position_positive"),
+        CheckConstraint(
+            "method IN ('classic', 'top_set', 'drop_set', 'bi_set', 'superset', 'circuit')",
+            name="method",
+        ),
+        CheckConstraint(
+            "num_nonnulls(rounds, rest_seconds)"
+            " = CASE WHEN method IN ('bi_set', 'superset', 'circuit') THEN 2 ELSE 0 END",
+            name="rounds_of_a_group",
+        ),
+        CheckConstraint("rounds BETWEEN 1 AND 50", name="rounds"),
+        CheckConstraint("rest_seconds BETWEEN 0 AND 3600", name="rest_seconds"),
+    )
+
+
+class WorkoutExerciseRow(Base):
+    __tablename__ = "workout_exercises"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    task_id: Mapped[UUID] = mapped_column(ForeignKey("workout_tasks.id", ondelete="CASCADE"))
+    position: Mapped[int]
+    name: Mapped[str] = mapped_column(String(100))
+
+    __table_args__ = (
+        UniqueConstraint("task_id", "position"),
+        CheckConstraint("position >= 1", name="position_positive"),
+        CheckConstraint("name <> ''", name="name_not_empty"),
+    )
+
+
+class WorkoutSetRow(Base):
+    __tablename__ = "workout_sets"
+
+    exercise_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workout_exercises.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(primary_key=True)
+    # Empty at bodyweight.
+    weight_kg: Mapped[Decimal | None]
+    reps: Mapped[int]
+    rest_seconds: Mapped[int | None]
+
+    __table_args__ = (
+        CheckConstraint("position >= 1", name="position_positive"),
+        CheckConstraint("weight_kg > 0", name="weight_positive"),
+        CheckConstraint("reps BETWEEN 1 AND 1000", name="reps"),
+        CheckConstraint("rest_seconds BETWEEN 0 AND 3600", name="rest_seconds"),
+    )
+
+
 class DietDayRow(Base):
     __tablename__ = "diet_days"
 
@@ -308,6 +387,13 @@ class DietDayRow(Base):
     name: Mapped[str] = mapped_column(String(100))
     description: Mapped[str | None] = mapped_column(String(2000))
     position: Mapped[int]
+    # The default serves the previous version, like those of `UserRow`.
+    kind: Mapped[str] = mapped_column(String(20), server_default="diet")
+    # Empties when the workout is deleted. The day keeps its time.
+    workout_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("workouts.id", ondelete="SET NULL"), index=True
+    )
+    workout_time: Mapped[time | None]
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 
@@ -319,6 +405,11 @@ class DietDayRow(Base):
     __table_args__ = (
         CheckConstraint("name <> ''", name="name_not_empty"),
         CheckConstraint("position >= 1", name="position_positive"),
+        CheckConstraint("kind IN ('diet', 'diet_and_training', 'training')", name="kind"),
+        CheckConstraint(
+            "(kind = 'diet') = (workout_time IS NULL) AND (kind <> 'diet' OR workout_id IS NULL)",
+            name="workout_of_a_training_day",
+        ),
     )
 
 

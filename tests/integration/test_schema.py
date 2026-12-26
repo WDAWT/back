@@ -29,6 +29,10 @@ from src.adapters.sqlalchemy.models import (
     RestockRow,
     SupplementRow,
     UserRow,
+    WorkoutExerciseRow,
+    WorkoutRow,
+    WorkoutSetRow,
+    WorkoutTaskRow,
 )
 from src.container import Container
 
@@ -39,6 +43,9 @@ SKYR = UUID(int=3)
 BREAKFAST = UUID(int=4)
 TRAINING_DAY = UUID(int=5)
 BARCODES = UUID(int=6)
+PUSH = UUID(int=9)
+BENCH = UUID(int=10)
+BENCH_PRESS = UUID(int=11)
 
 
 def user(**changes: object) -> UserRow:
@@ -171,6 +178,42 @@ def diet_day_meal(**changes: object) -> DietDayMealRow:
     return DietDayMealRow(**values | changes)
 
 
+def workout(**changes: object) -> WorkoutRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "owner_id": ALICE,
+        "name": "Legs",
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return WorkoutRow(**values | changes)
+
+
+def task(**changes: object) -> WorkoutTaskRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "workout_id": PUSH,
+        "position": 2,
+        "method": "classic",
+    }
+    return WorkoutTaskRow(**values | changes)
+
+
+def group(**changes: object) -> WorkoutTaskRow:
+    values: dict[str, object] = {"method": "circuit", "rounds": 3, "rest_seconds": 60}
+    return task(**values | changes)
+
+
+def exercise(**changes: object) -> WorkoutExerciseRow:
+    values: dict[str, object] = {"id": uuid4(), "task_id": BENCH, "position": 2, "name": "Dips"}
+    return WorkoutExerciseRow(**values | changes)
+
+
+def one_set(**changes: object) -> WorkoutSetRow:
+    values: dict[str, object] = {"exercise_id": BENCH_PRESS, "position": 1, "reps": 10}
+    return WorkoutSetRow(**values | changes)
+
+
 def email_link(**changes: object) -> EmailLinkRow:
     values: dict[str, object] = {
         "id": uuid4(),
@@ -222,7 +265,7 @@ MONDAY = date(2027, 1, 4)
 
 @pytest.fixture
 async def session(container: Container) -> AsyncIterator[AsyncSession]:
-    """Contains Alice, her magnesium, her skyr, her breakfast and her day, and an idea of nobody.
+    """Contains Alice and what she owns, one of each, and an idea of nobody.
 
     Nothing is committed.
     """
@@ -234,6 +277,9 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
             food(id=SKYR, name="Skyr", search_text="skyr", unit="gram"),
             meal(id=BREAKFAST, name="Breakfast"),
             diet_day(id=TRAINING_DAY, name="Training day"),
+            workout(id=PUSH, name="Push"),
+            task(id=BENCH, position=1),
+            exercise(id=BENCH_PRESS, position=1, name="Bench press"),
             post(id=BARCODES, title="Scan barcodes", author_id=None),
         ):
             session.add(row)
@@ -282,6 +328,21 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         health_entry(sleep_minutes=None, notes="Tired"),
         health_entry(has_soreness=True),
         health_entry(has_soreness=True, soreness_areas="Legs"),
+        workout(description="Twice a week"),
+        *(task(method=method) for method in ("classic", "top_set", "drop_set")),
+        *(group(method=method) for method in ("bi_set", "superset", "circuit")),
+        group(rounds=1, rest_seconds=0),
+        group(rounds=50, rest_seconds=3600),
+        exercise(),
+        one_set(),
+        one_set(position=2, reps=1, weight_kg=Decimal("0.001"), rest_seconds=0),
+        one_set(position=2, reps=1000, weight_kg=Decimal("22.5"), rest_seconds=3600),
+        diet_day(kind="diet"),
+        diet_day(kind="diet_and_training", workout_id=PUSH, workout_time=time(18)),
+        diet_day(kind="training", workout_id=PUSH, workout_time=time(0)),
+        # Their workout was deleted.
+        diet_day(kind="diet_and_training", workout_time=time(18)),
+        diet_day(kind="training", workout_time=time(18)),
     ],
 )
 async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
@@ -367,6 +428,49 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (health_entry(has_soreness=True, soreness_areas=""), "ck_health_entries_texts_not_empty"),
         (health_entry(notes=""), "ck_health_entries_texts_not_empty"),
         (health_entry(sleep_minutes=None), "ck_health_entries_not_empty"),
+        (workout(owner_id=uuid4()), "fk_workouts_owner_id_users"),
+        (workout(name=""), "ck_workouts_name_not_empty"),
+        (task(workout_id=uuid4()), "fk_workout_tasks_workout_id_workouts"),
+        (task(position=0), "ck_workout_tasks_position_positive"),
+        (task(position=1), "uq_workout_tasks_workout_id_position"),
+        (task(method="giant_set"), "ck_workout_tasks_method"),
+        *(
+            (task(method=method, **{field: 3}), "ck_workout_tasks_rounds_of_a_group")
+            for method in ("classic", "top_set", "drop_set")
+            for field in ("rounds", "rest_seconds")
+        ),
+        *(
+            (group(method=method, **{field: None}), "ck_workout_tasks_rounds_of_a_group")
+            for method in ("bi_set", "superset", "circuit")
+            for field in ("rounds", "rest_seconds")
+        ),
+        *((group(rounds=rounds), "ck_workout_tasks_rounds") for rounds in (0, 51)),
+        *((group(rest_seconds=rest), "ck_workout_tasks_rest_seconds") for rest in (-1, 3601)),
+        (exercise(task_id=uuid4()), "fk_workout_exercises_task_id_workout_tasks"),
+        (exercise(position=0), "ck_workout_exercises_position_positive"),
+        (exercise(position=1), "uq_workout_exercises_task_id_position"),
+        (exercise(name=""), "ck_workout_exercises_name_not_empty"),
+        (one_set(exercise_id=uuid4()), "fk_workout_sets_exercise_id_workout_exercises"),
+        (one_set(position=0), "ck_workout_sets_position_positive"),
+        (one_set(weight_kg=0), "ck_workout_sets_weight_positive"),
+        *((one_set(reps=reps), "ck_workout_sets_reps") for reps in (0, 1001)),
+        *((one_set(rest_seconds=rest), "ck_workout_sets_rest_seconds") for rest in (-1, 3601)),
+        (diet_day(kind="rest"), "ck_diet_days_kind"),
+        (
+            diet_day(kind="training", workout_id=uuid4(), workout_time=time(18)),
+            "fk_diet_days_workout_id_workouts",
+        ),
+        *(
+            (diet_day(**wrong), "ck_diet_days_workout_of_a_training_day")
+            for wrong in (
+                {"workout_id": PUSH},
+                {"workout_time": time(18)},
+                {"workout_id": PUSH, "workout_time": time(18)},
+                {"kind": "diet_and_training", "workout_id": PUSH},
+                {"kind": "training", "workout_id": PUSH},
+                {"kind": "training"},
+            )
+        ),
     ],
 )
 async def test_refuses_an_invalid_row(session: AsyncSession, row: Base, constraint: str) -> None:
@@ -421,6 +525,32 @@ async def test_the_previous_version_still_creates_accounts(session: AsyncSession
     assert (created.health_frequency, created.health_shared) == ("daily", True)
 
 
+async def test_the_previous_version_still_creates_days(session: AsyncSession) -> None:
+    """Like for the accounts. `TRAINING_DAY` was written without the new columns."""
+    created = await session.get_one(DietDayRow, TRAINING_DAY)
+
+    assert (created.kind, created.workout_id, created.workout_time) == ("diet", None, None)
+
+
+async def test_a_day_outlives_its_workout(session: AsyncSession) -> None:
+    day = UUID(int=12)
+    session.add(
+        diet_day(id=day, kind="diet_and_training", workout_id=PUSH, workout_time=time(18, 30))
+    )
+    await session.flush()
+    session.expunge_all()
+
+    await session.delete(await session.get_one(WorkoutRow, PUSH))
+    await session.flush()
+
+    kept = await session.get_one(DietDayRow, day)
+    assert (kept.kind, kept.workout_id, kept.workout_time) == (
+        "diet_and_training",
+        None,
+        time(18, 30),
+    )
+
+
 async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSession) -> None:
     outlive_accounts = {"daily_emails", "feedback_posts"}
 
@@ -445,7 +575,7 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
         [
             *(token(), restock(), notification(supplement_id=MAGNESIUM), notification()),
             *(meal_food(), meal_supplement(), diet_day_meal(), diet_day_meal(meal_time=time(20))),
-            *(email_link(), vote(), health_entry()),
+            *(email_link(), vote(), health_entry(), one_set()),
         ]
     )
     await session.flush()
@@ -468,7 +598,16 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
     assert await count() == without_skyr
 
     await delete(MealRow, BREAKFAST)
-    assert await count() == without_skyr | {"meals": 0, "diet_day_meals": 0}
+    without_breakfast = without_skyr | {"meals": 0, "diet_day_meals": 0}
+    assert await count() == without_breakfast
+
+    await delete(WorkoutTaskRow, BENCH)
+    of_the_task = "workout_tasks", "workout_exercises", "workout_sets"
+    without_bench = without_breakfast | dict.fromkeys(of_the_task, 0)
+    assert await count() == without_bench
+
+    await delete(WorkoutRow, PUSH)
+    assert await count() == without_bench | {"workouts": 0}
 
     await delete(UserRow, ALICE)
     assert set((await count()).values()) == {0}
@@ -499,8 +638,9 @@ async def test_a_post_outlives_its_author_but_not_its_votes(session: AsyncSessio
     assert await session.scalar(select(DailyEmailsRow.sent)) == 7
 
 
-async def test_deleting_an_account_deletes_its_foods_meals_and_days(session: AsyncSession) -> None:
-    session.add_all([meal_food(), meal_supplement(), diet_day_meal()])
+async def test_deleting_an_account_deletes_all_that_it_owns(session: AsyncSession) -> None:
+    session.add_all([meal_food(), meal_supplement(), diet_day_meal(), one_set()])
+    session.add(diet_day(kind="training", workout_id=PUSH, workout_time=time(18)))
     await session.flush()
     session.expunge_all()
 
@@ -509,6 +649,7 @@ async def test_deleting_an_account_deletes_its_foods_meals_and_days(session: Asy
 
     for row_type in (
         *(MealRow, MealFoodRow, MealSupplementRow, DietDayRow, DietDayMealRow, SupplementRow),
+        *(WorkoutRow, WorkoutTaskRow, WorkoutExerciseRow, WorkoutSetRow),
     ):
         assert await session.scalar(select(func.count()).select_from(row_type)) == 0, row_type
     left = await session.scalars(select(FoodRow.owner_id).distinct())
