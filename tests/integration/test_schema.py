@@ -1,6 +1,6 @@
 """The rules of docs/database.md hold in PostgreSQL, whatever the code above it does."""
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -12,9 +12,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.adapters.sqlalchemy.models import (
     Base,
+    DailyEmailsRow,
     DietDayMealRow,
     DietDayRow,
     DoseRow,
+    EmailLinkRow,
+    FeedbackPostRow,
+    FeedbackVoteRow,
     FoodRow,
     MealFoodRow,
     MealRow,
@@ -33,6 +37,7 @@ MAGNESIUM = UUID(int=2)
 SKYR = UUID(int=3)
 BREAKFAST = UUID(int=4)
 TRAINING_DAY = UUID(int=5)
+BARCODES = UUID(int=6)
 
 
 def user(**changes: object) -> UserRow:
@@ -165,9 +170,43 @@ def diet_day_meal(**changes: object) -> DietDayMealRow:
     return DietDayMealRow(**values | changes)
 
 
+def email_link(**changes: object) -> EmailLinkRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "user_id": ALICE,
+        "purpose": "password_reset",
+        "token_hash": uuid4().hex,
+        "expires_at": NOW,
+        "created_at": NOW,
+    }
+    return EmailLinkRow(**values | changes)
+
+
+def post(**changes: object) -> FeedbackPostRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "author_id": ALICE,
+        "category": "idea",
+        "title": "Plan my week",
+        "description": "One day for each day of the week.",
+        "status": "pending",
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return FeedbackPostRow(**values | changes)
+
+
+def vote(**changes: object) -> FeedbackVoteRow:
+    values: dict[str, object] = {"post_id": BARCODES, "user_id": ALICE, "created_at": NOW}
+    return FeedbackVoteRow(**values | changes)
+
+
 @pytest.fixture
 async def session(container: Container) -> AsyncIterator[AsyncSession]:
-    """Contains Alice, her magnesium, her skyr, her breakfast and her day. Nothing is committed."""
+    """Contains Alice, her magnesium, her skyr, her breakfast and her day, and an idea of nobody.
+
+    Nothing is committed.
+    """
     async with AsyncSession(container.database.engine) as session:
         for row in (
             user(id=ALICE, email="alice@example.com", username="Alice"),
@@ -176,6 +215,7 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
             food(id=SKYR, name="Skyr", search_text="skyr", unit="gram"),
             meal(id=BREAKFAST, name="Breakfast"),
             diet_day(id=TRAINING_DAY, name="Training day"),
+            post(id=BARCODES, title="Scan barcodes", author_id=None),
         ):
             session.add(row)
             await session.flush()
@@ -205,6 +245,15 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         diet_day(),
         diet_day_meal(),
         diet_day_meal(meal_time=time(23, 59)),
+        user(email_verified_at=NOW),
+        email_link(),
+        email_link(purpose="email_verification", revoked_at=NOW),
+        DailyEmailsRow(day=NOW.date(), sent=1),
+        post(),
+        post(author_id=None, category="bug", status="done"),
+        post(status="declined"),
+        post(status="declined", decline_reason="Not the purpose of the site."),
+        vote(),
     ],
 )
 async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
@@ -258,6 +307,17 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (diet_day(name=""), "ck_diet_days_name_not_empty"),
         (diet_day(position=0), "ck_diet_days_position_positive"),
         (diet_day_meal(meal_id=uuid4()), "fk_diet_day_meals_meal_id_meals"),
+        (email_link(user_id=uuid4()), "fk_email_links_user_id_users"),
+        (email_link(purpose="login"), "ck_email_links_purpose"),
+        (DailyEmailsRow(day=NOW.date(), sent=0), "ck_daily_emails_sent_positive"),
+        (post(author_id=uuid4()), "fk_feedback_posts_author_id_users"),
+        (post(category="question"), "ck_feedback_posts_category"),
+        (post(title=""), "ck_feedback_posts_title_not_empty"),
+        (post(description=""), "ck_feedback_posts_description_not_empty"),
+        (post(status="planned"), "ck_feedback_posts_status"),
+        (post(status="done", decline_reason="Too late."), "ck_feedback_posts_decline_reason"),
+        (vote(post_id=uuid4()), "fk_feedback_votes_post_id_feedback_posts"),
+        (vote(user_id=uuid4()), "fk_feedback_votes_user_id_users"),
     ],
 )
 async def test_refuses_an_invalid_row(session: AsyncSession, row: Base, constraint: str) -> None:
@@ -267,14 +327,32 @@ async def test_refuses_an_invalid_row(session: AsyncSession, row: Base, constrai
         await session.flush()
 
 
-async def test_a_token_is_unique(session: AsyncSession) -> None:
-    session.add_all([token(token_hash="same"), token(token_hash="same")])
+@pytest.mark.parametrize(
+    ("make", "constraint"),
+    [(token, "uq_refresh_tokens_token_hash"), (email_link, "uq_email_links_token_hash")],
+)
+async def test_a_token_is_unique(
+    session: AsyncSession, make: Callable[..., Base], constraint: str
+) -> None:
+    session.add_all([make(token_hash="same"), make(token_hash="same")])
 
-    with pytest.raises(IntegrityError, match="uq_refresh_tokens_token_hash"):
+    with pytest.raises(IntegrityError, match=constraint):
+        await session.flush()
+
+
+async def test_nobody_votes_twice_for_the_same_post(session: AsyncSession) -> None:
+    session.add(vote())
+    await session.flush()
+    session.expunge_all()
+    session.add(vote())
+
+    with pytest.raises(IntegrityError, match="pk_feedback_votes"):
         await session.flush()
 
 
 async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSession) -> None:
+    outlive_accounts = {"daily_emails", "feedback_posts"}
+
     async def count() -> dict[str, int]:
         """Without the foods of the catalogue, which nobody owns."""
         return {
@@ -285,6 +363,7 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
             )
             or 0
             for name, table in Base.metadata.tables.items()
+            if name not in outlive_accounts
         }
 
     async def delete(row_type: type[Base], row_id: UUID) -> None:
@@ -295,6 +374,7 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
         [
             *(token(), restock(), notification(supplement_id=MAGNESIUM), notification()),
             *(meal_food(), meal_supplement(), diet_day_meal(), diet_day_meal(meal_time=time(20))),
+            *(email_link(), vote()),
         ]
     )
     await session.flush()
@@ -322,6 +402,30 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
     await delete(UserRow, ALICE)
     assert set((await count()).values()) == {0}
     assert await session.scalar(select(func.count()).select_from(FoodRow)) == 3323
+
+
+async def test_a_post_outlives_its_author_but_not_its_votes(session: AsyncSession) -> None:
+    async def posts() -> dict[str, UUID | None]:
+        rows = await session.execute(select(FeedbackPostRow.title, FeedbackPostRow.author_id))
+        return {row.title: row.author_id for row in rows}
+
+    session.add(DailyEmailsRow(day=NOW.date(), sent=7))
+    session.add(post(id=UUID(int=7), title="Plan my week"))
+    await session.flush()
+    session.add_all([vote(), vote(post_id=UUID(int=7))])
+    await session.flush()
+    session.expunge_all()
+
+    await session.delete(await session.get_one(FeedbackPostRow, BARCODES))
+    await session.flush()
+    assert await posts() == {"Plan my week": ALICE}
+    assert await session.scalar(select(func.count()).select_from(FeedbackVoteRow)) == 1
+
+    await session.delete(await session.get_one(UserRow, ALICE))
+    await session.flush()
+    assert await posts() == {"Plan my week": None}
+    assert await session.scalar(select(func.count()).select_from(FeedbackVoteRow)) == 0
+    assert await session.scalar(select(DailyEmailsRow.sent)) == 7
 
 
 async def test_deleting_an_account_deletes_its_foods_meals_and_days(session: AsyncSession) -> None:

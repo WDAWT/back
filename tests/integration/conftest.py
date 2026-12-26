@@ -65,8 +65,9 @@ async def container(settings: Settings, database_url: str, bucket: str) -> Async
     container = build_container(with_database(settings, database_url))
     yield container
     async with container.database.engine.begin() as connection:
-        # Every other table depends on this one.
-        await connection.execute(text("DELETE FROM users"))
+        # Every other table depends on the first one.
+        for table in ("users", "feedback_posts", "daily_emails"):
+            await connection.execute(text(f"DELETE FROM {table}"))  # noqa: S608
     await container.database.close()
 
 
