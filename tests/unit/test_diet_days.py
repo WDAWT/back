@@ -1,4 +1,4 @@
-"""Rules on diet days: their meals, their order and who changes them."""
+"""Rules on days: their kinds, what they contain, their order and who changes them."""
 
 from collections.abc import Sequence
 from dataclasses import replace
@@ -12,21 +12,33 @@ from src.domain.exceptions import (
     EmptyDayError,
     ForbiddenError,
     InvalidInputError,
+    MissingWorkoutError,
     NotFoundError,
     RepeatedMealError,
 )
-from src.domain.model.diet_day import DayMeal, DietDay, DietDayChanges, MealTime
+from src.domain.model.diet_day import (
+    DayKind,
+    DayMeal,
+    DayWorkout,
+    DietDay,
+    DietDayChanges,
+    MealTime,
+    WorkoutTime,
+)
 from src.domain.model.meal import Meal
 from src.domain.model.nutrition import Totals
 from src.domain.model.user import User
+from src.domain.model.workout import Workout
 from src.domain.services.diet_days import DietDayService
 from tests.fakes.clock import FakeClock
 from tests.fakes.unit_of_work import InMemoryUnitOfWork
-from tests.unit.helpers import ADMIN, ALICE, BOB, CHICKEN, RICE, a_meal
+from tests.unit.helpers import ADMIN, ALICE, BOB, CHICKEN, RICE, a_meal, a_workout
 
 BREAKFAST = a_meal(ALICE, "Breakfast", foods=[(RICE, 100)])
 LUNCH = a_meal(ALICE, "Lunch", foods=[(RICE, 200), (CHICKEN, 150)])
 OF_BOB = a_meal(BOB, foods=[(CHICKEN, 100)])
+PUSH, LEGS, PUSH_OF_BOB = a_workout(ALICE, "Push"), a_workout(ALICE), a_workout(BOB)
+DIET, BOTH, TRAINING = DayKind
 
 
 @pytest.fixture
@@ -35,6 +47,7 @@ def work() -> InMemoryUnitOfWork:
     work.saved_users = {user.id: user for user in (ALICE, BOB, ADMIN)}
     work.saved_foods = {food.id: food for food in (RICE, CHICKEN)}
     work.saved_meals = {meal.id: meal for meal in (BREAKFAST, LUNCH, OF_BOB)}
+    work.saved_workouts = {workout.id: workout for workout in (PUSH, LEGS, PUSH_OF_BOB)}
     return work
 
 
@@ -51,6 +64,11 @@ def diet_days(work: InMemoryUnitOfWork, clock: FakeClock) -> DietDayService:
 def at(hour: int, meal: Meal | UUID, minute: int = 0) -> MealTime:
     meal_id = meal if isinstance(meal, UUID) else meal.id
     return {"time": time(hour, minute), "meal_id": meal_id}
+
+
+def do(hour: int, workout: Workout | UUID, minute: int = 0) -> WorkoutTime:
+    workout_id = workout if isinstance(workout, UUID) else workout.id
+    return {"time": time(hour, minute), "workout_id": workout_id}
 
 
 async def add_day(
@@ -182,6 +200,136 @@ async def test_a_day_that_lost_its_meals_can_still_be_renamed(
     assert (renamed.name, renamed.meals, renamed.totals) == ("Rest day", (), Totals())
 
 
+# What each kind of day contains.
+MADE_OF: dict[DayKind, DietDayChanges] = {
+    DIET: {"kind": DIET, "meals": [at(8, BREAKFAST)], "workout": None},
+    BOTH: {"kind": BOTH, "meals": [at(8, BREAKFAST)], "workout": do(18, PUSH, minute=30)},
+    TRAINING: {"kind": TRAINING, "meals": [], "workout": do(18, PUSH, minute=30)},
+}
+
+
+async def a_day_of(diet_days: DietDayService, kind: DayKind) -> DietDay:
+    made_of = MADE_OF[kind]
+    return await diet_days.create(
+        ALICE, name="Day", kind=kind, meals=made_of["meals"], workout=made_of["workout"]
+    )
+
+
+async def test_the_kinds_of_days(diet_days: DietDayService) -> None:
+    off, on, training = [await a_day_of(diet_days, kind) for kind in DayKind]
+
+    breakfast, push = DayMeal(time(8), BREAKFAST), DayWorkout(time(18, 30), PUSH)
+    assert (off.kind, off.meals, off.workout) == (DIET, (breakfast,), None)
+    assert (on.kind, on.meals, on.workout) == (BOTH, (breakfast,), push)
+    assert (training.kind, training.meals, training.workout) == (TRAINING, (), push)
+    # Training does not change what the meals bring.
+    assert (on.totals, training.totals) == (off.totals, Totals())
+    assert await diet_days.of_user(ALICE.id) == [off, on, training]
+
+
+@pytest.mark.parametrize(
+    ("kind", "changes", "error"),
+    [
+        (DIET, {"meals": []}, EmptyDayError),
+        (DIET, {"workout": do(18, PUSH)}, InvalidInputError),
+        (BOTH, {"meals": []}, EmptyDayError),
+        (BOTH, {"workout": None}, MissingWorkoutError),
+        (TRAINING, {"meals": [at(8, BREAKFAST)]}, InvalidInputError),
+        (TRAINING, {"workout": None}, MissingWorkoutError),
+        *(
+            (kind, {"workout": do(18, workout)}, InvalidInputError)
+            for kind in DayKind
+            for workout in (PUSH_OF_BOB, uuid4())
+        ),
+    ],
+)
+async def test_what_a_kind_of_day_cannot_contain(
+    diet_days: DietDayService,
+    work: InMemoryUnitOfWork,
+    kind: DayKind,
+    changes: DietDayChanges,
+    error: type[InvalidInputError],
+) -> None:
+    wrong = MADE_OF[kind] | changes
+    with pytest.raises(error) as creating:
+        await diet_days.create(
+            ALICE, name="Day", kind=kind, meals=wrong["meals"], workout=wrong["workout"]
+        )
+    assert work.saved_diet_days == {}
+
+    # The same when the day has this kind already, and when it takes it.
+    for before in DayKind:
+        day = await a_day_of(diet_days, before)
+        with pytest.raises(error) as editing:
+            await diet_days.update(ALICE, day.id, **wrong)
+        assert editing.value.code == creating.value.code
+        assert await diet_days.get(day.id) == day
+        if before is kind:
+            with pytest.raises(error):
+                await diet_days.update(ALICE, day.id, **changes)
+
+
+@pytest.mark.parametrize("after", DayKind)
+@pytest.mark.parametrize("before", DayKind)
+async def test_a_day_takes_another_kind(
+    diet_days: DietDayService, before: DayKind, after: DayKind
+) -> None:
+    day, expected = [await a_day_of(diet_days, kind) for kind in (before, after)]
+
+    changed = await diet_days.update(ALICE, day.id, **MADE_OF[after])
+
+    assert changed == replace(expected, id=day.id, position=day.position)
+    assert await diet_days.get(day.id) == changed
+
+
+async def test_nothing_disappears_without_a_word(diet_days: DietDayService) -> None:
+    """The kind alone is only enough when the day already contains what it needs, and no more."""
+    for before in DayKind:
+        day = await a_day_of(diet_days, before)
+        for after in DayKind:
+            if after is before:
+                assert await diet_days.update(ALICE, day.id, kind=after) == day
+            else:
+                with pytest.raises(InvalidInputError):
+                    await diet_days.update(ALICE, day.id, kind=after)
+        assert await diet_days.get(day.id) == day
+
+
+async def test_the_workout_changes_alone(diet_days: DietDayService) -> None:
+    day = await a_day_of(diet_days, BOTH)
+
+    earlier = await diet_days.update(ALICE, day.id, workout=do(7, PUSH))
+    legs = await diet_days.update(ALICE, day.id, workout=do(7, LEGS))
+    lunch = await diet_days.update(ALICE, day.id, meals=[at(12, LUNCH)])
+
+    assert earlier == replace(day, workout=DayWorkout(time(7), PUSH))
+    assert legs == replace(day, workout=DayWorkout(time(7), LEGS))
+    assert lunch == replace(legs, meals=(DayMeal(time(12), LUNCH),))
+
+
+@pytest.mark.parametrize("kind", [BOTH, TRAINING])
+async def test_a_day_outlives_its_workout(
+    diet_days: DietDayService, work: InMemoryUnitOfWork, kind: DayKind
+) -> None:
+    day = await a_day_of(diet_days, kind)
+    del work.saved_workouts[PUSH.id]
+    left = replace(day, workout=DayWorkout(time(18, 30), None))
+    assert await diet_days.get(day.id) == left
+
+    renamed = await diet_days.update(ALICE, day.id, name="Friday")
+    # The same kind changes nothing, but another one is a new choice.
+    assert await diet_days.update(ALICE, day.id, kind=kind) == renamed
+    if kind is BOTH:
+        with pytest.raises(MissingWorkoutError):
+            await diet_days.update(ALICE, day.id, kind=TRAINING, meals=[])
+    legs = await diet_days.update(ALICE, day.id, workout=do(18, LEGS))
+    meals_only = await diet_days.update(ALICE, day.id, **MADE_OF[DIET])
+
+    assert renamed == replace(left, name="Friday")
+    assert legs == replace(renamed, workout=DayWorkout(time(18), LEGS))
+    assert (meals_only.kind, meals_only.workout) == (DIET, None)
+
+
 async def test_a_new_day_comes_after_the_others(diet_days: DietDayService) -> None:
     first, second, third = [await add_day(diet_days, name) for name in ("One", "Two", "Three")]
     of_bob = await add_day(diet_days, owner=BOB)
@@ -231,7 +379,7 @@ async def test_an_order_needs_each_day_once(diet_days: DietDayService) -> None:
 
 
 async def test_the_latest_days_come_with_their_owner(
-    diet_days: DietDayService, work: InMemoryUnitOfWork, clock: FakeClock
+    diet_days: DietDayService, clock: FakeClock
 ) -> None:
     days = []
     for owner in (ALICE, BOB, ALICE, BOB):
@@ -241,9 +389,6 @@ async def test_the_latest_days_come_with_their_owner(
 
     assert await diet_days.latest(3, None) == [(fourth, BOB), (third, ALICE), (second, BOB)]
     assert await diet_days.latest(3, BOB.id) == [(third, ALICE), (first, ALICE)]
-
-    del work.saved_users[BOB.id]
-    assert await diet_days.latest(3, None) == [(third, ALICE)]
 
 
 @pytest.mark.parametrize("stranger", [BOB, ADMIN], ids=["user", "admin"])

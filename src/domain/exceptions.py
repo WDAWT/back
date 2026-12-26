@@ -74,11 +74,34 @@ class EmptyDayError(InvalidInputError):
         super().__init__("A day needs at least one meal.")
 
 
+class MissingWorkoutError(InvalidInputError):
+    code = "missing_workout"
+
+    def __init__(self) -> None:
+        super().__init__("A day of this kind needs a workout.")
+
+
 class RepeatedMealError(InvalidInputError):
     code = "repeated_meal"
 
     def __init__(self) -> None:
         super().__init__("The same meal is there twice at the same time.")
+
+
+class EmptyWorkoutError(InvalidInputError):
+    code = "empty_workout"
+
+    def __init__(self) -> None:
+        super().__init__("A workout needs at least one task.")
+
+
+class InvalidTaskError(InvalidInputError):
+    """Of a workout. Says which one, because a workout is saved with all its tasks at once."""
+
+    code = "invalid_task"
+
+    def __init__(self, number: int, reason: str) -> None:
+        super().__init__(f"Task {number}. {reason}")
 
 
 class EmptyHealthEntryError(InvalidInputError):

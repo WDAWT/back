@@ -1,4 +1,4 @@
-"""The diet days of each user: their meals, each at its time."""
+"""The days of each user: their meals and their workout, each at its time."""
 
 from http import HTTPStatus
 from typing import Annotated
@@ -7,7 +7,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 
 from src.entrypoints.api.deps import CurrentUser, Limit, Services
-from src.entrypoints.api.errors import ErrorResponse
+from src.entrypoints.api.errors import ErrorResponse, error
 from src.entrypoints.api.schemas.diet_day import (
     CreateDietDayRequest,
     DietDayResponse,
@@ -17,6 +17,9 @@ from src.entrypoints.api.schemas.diet_day import (
 )
 
 ERROR = {"model": ErrorResponse}
+INVALID = error(
+    "empty_day", "repeated_meal", "missing_workout", "invalid_input", "validation_error"
+)
 router = APIRouter(tags=["diet days"])
 
 
@@ -72,12 +75,19 @@ async def read_diet_day(diet_day_id: UUID, services: Services) -> DietDayRespons
     "/diet-days",
     summary="Create a diet day",
     status_code=HTTPStatus.CREATED,
-    responses={401: ERROR},
+    responses={401: ERROR, 422: INVALID},
 )
 async def create_diet_day(
     body: CreateDietDayRequest, user: CurrentUser, services: Services
 ) -> DietDayResponse:
-    """With at least one of your meals. It comes after your other days."""
+    """It comes after your other days. Its `kind` decides what it contains:
+
+    | `kind` | Meals | Workout |
+    |---|---|---|
+    | `diet` (OFF) | at least one | none |
+    | `diet_and_training` (ON) | at least one | one |
+    | `training` | none | one |
+    """
     diet_day = await services.diet_days.create(user, **body.model_dump())
     return DietDayResponse.of(diet_day, services.images)
 
@@ -85,12 +95,16 @@ async def create_diet_day(
 @router.patch(
     "/diet-days/{diet_day_id}",
     summary="Edit one of your diet days",
-    responses={401: ERROR, 403: ERROR, 404: ERROR},
+    responses={401: ERROR, 403: ERROR, 404: ERROR, 422: INVALID},
 )
 async def edit_diet_day(
     diet_day_id: UUID, body: EditDietDayRequest, user: CurrentUser, services: Services
 ) -> DietDayResponse:
-    """Send only what changes. `meals` is sent whole."""
+    """Send only what changes. `meals` is sent whole.
+
+    With another `kind`, also send what it needs and empty what it cannot have: `"meals": []` for a
+    `training` day, `"workout": null` for a `diet` one. Nothing disappears without a word.
+    """
     diet_day = await services.diet_days.update(user, diet_day_id, **body.model_dump())
     return DietDayResponse.of(diet_day, services.images)
 
@@ -102,5 +116,5 @@ async def edit_diet_day(
     responses={401: ERROR, 403: ERROR, 404: ERROR},
 )
 async def delete_diet_day(diet_day_id: UUID, user: CurrentUser, services: Services) -> None:
-    """Its meals stay. An admin can delete those of others."""
+    """Its meals and its workout stay. An admin can delete the days of others."""
     await services.diet_days.delete(user, diet_day_id)
