@@ -10,7 +10,7 @@ from uuid import UUID
 
 from pydantic import MISSING, BaseModel, Field
 
-from src.domain.model.user import Role, User
+from src.domain.model.user import Profile, Role
 from src.domain.services.images import ImageService
 from src.entrypoints.api.schemas.base import RequestBody
 
@@ -19,10 +19,20 @@ class UserSummary(BaseModel):
     id: UUID
     username: str
     avatar_url: str | None
+    supplements_count: int
+    meals_count: int
+    diet_days_count: int
 
     @classmethod
-    def of(cls, user: User, images: ImageService) -> Self:
-        return cls(id=user.id, username=user.username, avatar_url=images.url(user.avatar_key))
+    def of(cls, profile: Profile, images: ImageService) -> Self:
+        return cls(
+            id=profile.user.id,
+            username=profile.user.username,
+            avatar_url=images.url(profile.user.avatar_key),
+            supplements_count=profile.supplements_count,
+            meals_count=profile.meals_count,
+            diet_days_count=profile.diet_days_count,
+        )
 
 
 class UsersPage(BaseModel):
@@ -35,14 +45,21 @@ class PublicProfile(BaseModel):
     username: str
     avatar_url: str | None
     background_url: str | None
+    supplements_count: int
+    meals_count: int
+    diet_days_count: int
 
     @classmethod
-    def of(cls, user: User, images: ImageService) -> Self:
+    def of(cls, profile: Profile, images: ImageService) -> Self:
+        user = profile.user
         return cls(
             id=user.id,
             username=user.username,
             avatar_url=images.url(user.avatar_key),
             background_url=images.url(user.background_key),
+            supplements_count=profile.supplements_count,
+            meals_count=profile.meals_count,
+            diet_days_count=profile.diet_days_count,
         )
 
 
@@ -55,9 +72,13 @@ class MyProfile(BaseModel):
     roles: list[Role]
     restock_reminders_enabled: bool
     created_at: datetime
+    supplements_count: int
+    meals_count: int
+    diet_days_count: int
 
     @classmethod
-    def of(cls, user: User, images: ImageService) -> Self:
+    def of(cls, profile: Profile, images: ImageService) -> Self:
+        user = profile.user
         return cls(
             id=user.id,
             username=user.username,
@@ -67,6 +88,9 @@ class MyProfile(BaseModel):
             roles=sorted(user.roles),
             restock_reminders_enabled=user.restock_reminders_enabled,
             created_at=user.created_at,
+            supplements_count=profile.supplements_count,
+            meals_count=profile.meals_count,
+            diet_days_count=profile.diet_days_count,
         )
 
 

@@ -9,7 +9,10 @@ from src.entrypoints.api.errors import ErrorResponse, register_error_handlers
 from src.entrypoints.api.routers import (
     admin,
     auth,
+    diet_days,
+    foods,
     health,
+    meals,
     notifications,
     restocks,
     supplements,
@@ -33,7 +36,10 @@ def create_app(container: Container) -> FastAPI:
 
     app = FastAPI(
         title="WDAWT",
-        description="What Drugs Are We Taking: share and track the food supplements you take.",
+        description=(
+            "What Drugs Are We Taking: share and track the food supplements you take, and the meals"
+            " you take them with."
+        ),
         version=settings.app_version,
         lifespan=lifespan,
         # Stays logged in when the page is reloaded.
@@ -55,6 +61,9 @@ def create_app(container: Container) -> FastAPI:
     api.include_router(users.router)
     api.include_router(supplements.router)
     api.include_router(restocks.router)
+    api.include_router(foods.router)
+    api.include_router(meals.router)
+    api.include_router(diet_days.router)
     api.include_router(notifications.router)
     api.include_router(admin.router)
     app.include_router(api)

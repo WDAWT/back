@@ -145,6 +145,13 @@ Put nothing after the API, neither a later wave nor a `PostSync` hook: Argo CD w
 
 To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
 
+To go back from v0.2 to v0.1.0, there are two ways:
+
+- **Keep the meals and the days**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. While it runs, changing the unit of a supplement does not erase its nutrition: check these values once v0.2 is back.
+- **Undo the schema**: `alembic downgrade db99139cc158`, with the v0.2 image. This deletes every food, meal and day.
+
+Save the database first in both cases.
+
 ## Daily job
 
 The API creates the restock reminders by itself, so there is no `CronJob` to write. Several pods can do it at the same time: a reminder is never created twice. If no pod is running at that hour, the next day catches up.

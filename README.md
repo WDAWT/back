@@ -1,8 +1,8 @@
 # WDAWT – backend
 
-*What Drugs Are We Taking*. The name is a joke: the site is about **food supplements**. Users list the supplements they take, anyone can browse their programs, and the site warns them one week before they run out.
+*What Drugs Are We Taking*. The name is a joke: the site is about **food supplements**. Users list the supplements they take, anyone can browse their programs, and the site warns them one week before they run out. They also build their meals and their diet days, and the site adds up what these bring.
 
-This repository contains the API. The front end will live in its own repository.
+This repository contains the API. The front end lives in [its own repository](https://github.com/WDAWT/front).
 
 ## Run it
 
@@ -68,10 +68,14 @@ Every variable is described in [`.env.example`](.env.example) and validated at s
 ## Documentation
 
 - [Architecture](docs/architecture.md)
-- [Database](docs/database.md): tables, constraints and run-out date
+- [Database](docs/database.md): tables, constraints, run-out date and nutrition
 - [Deployment](docs/deployment.md): everything needed to write the manifests
 - [GitHub settings](docs/github-settings.md) the delivery relies on
 - [Working rules](CLAUDE.md), for contributors and coding agents
+
+## Credits
+
+The catalogue of foods comes from the [Ciqual table 2025](https://ciqual.anses.fr) of Anses, the French agency for food safety. [What was changed](migrations/data/README.md).
 
 ## License
 

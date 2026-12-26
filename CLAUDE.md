@@ -1,14 +1,14 @@
 # Working rules
 
-Backend of WDAWT, a site to share and track food supplements. The name is a joke: in the code, the word is always `supplement`, never `drug`.
+Backend of WDAWT, a site to share and track food supplements, meals and diet days. The name is a joke: in the code, the word is always `supplement`, never `drug`.
 
-At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.1`).
+At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.2`).
 
 ## Who does what
 
 The agent writes the code, tests, CI/CD, images and documentation, and keeps the board up to date. The maintainer:
 
-- approves the database schema (lot 3) before any table exists;
+- approves the database schema before any table is created or changed;
 - reviews and merges every pull request, tests it on the dev environment, then gives the go-ahead for the next lot;
 - starts the local containers from `docker-compose.yml`;
 - manages the cluster, Argo CD, the manifests and the secrets;
@@ -94,5 +94,9 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 ## Decisions
 
 - No request limit and no way to close registration in v0.1: the site is shared with a handful of people.
-- Forgotten passwords are handled in v0.2.0, where an admin will be able to reset them.
+- Forgotten passwords wait for v0.3.0: resetting them takes an SMTP server.
 - Dose changes keep their history, so that the run-out date counts each period with its own dose.
+- A supplement in a meal counts in its totals when it has a nutrition, but never changes the stock, which follows the dose.
+- Deleting a food, a supplement or a meal removes it from where it was used. The front end warns first.
+- A diet day is a model without a date, not a diary of what was eaten.
+- v0.2.0 is delivered in a single pull request per repository, at the request of the maintainer.

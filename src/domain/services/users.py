@@ -8,7 +8,7 @@ from uuid import UUID
 from src.domain.exceptions import NotFoundError
 from src.domain.model.image import ImageSlot, user_prefix
 from src.domain.model.page import Page
-from src.domain.model.user import ProfileChanges, User, clean_username
+from src.domain.model.user import Profile, ProfileChanges, User, clean_username
 from src.domain.ports.clock import Clock
 from src.domain.ports.unit_of_work import UnitOfWork
 from src.domain.services.images import ImageService
@@ -27,7 +27,7 @@ class UserService:
         self._images = images
         self._clock = clock
 
-    async def browse(self, limit: int, offset: int) -> Page[User]:
+    async def browse(self, limit: int, offset: int) -> Page[Profile]:
         """Sorted by username. `offset` is the number of users to skip."""
         async with self._unit_of_work() as work:
             return await work.users.page(limit, offset)
@@ -38,6 +38,13 @@ class UserService:
         if user is None:
             raise NotFoundError("User not found")
         return user
+
+    async def profile(self, user_id: UUID) -> Profile:
+        async with self._unit_of_work() as work:
+            profile = await work.users.profile(user_id)
+        if profile is None:
+            raise NotFoundError("User not found")
+        return profile
 
     async def update(self, user_id: UUID, **changes: Unpack[ProfileChanges]) -> User:
         if "username" in changes:

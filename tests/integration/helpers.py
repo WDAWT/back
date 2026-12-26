@@ -23,6 +23,15 @@ type Headers = dict[str, str]
 PASSWORD = "a long password"
 # What a supplement cannot do without. It makes four capsules a day.
 MAGNESIUM = {"name": "Magnesium", "dose_amount": 2, "dose_unit": "capsule", "intakes_per_day": 2}
+SKYR = {
+    "name": "Skyr nature",
+    "unit": "gram",
+    "nutrition": {"energy_kcal": 62, "carbs": 4, "protein": 11, "fiber": None, "fat": 0.2},
+}
+# The names of the catalogue, and the amounts of the example the maintainer approved.
+RICE = "Riz blanc, cuit, sans sel ajouté"
+CHICKEN = "Poulet, filet sans peau grillé/poêlé, bio"
+GREEN_BEANS = "Haricot vert, cuit"
 
 
 def api_client(container: Container) -> httpx.AsyncClient:
@@ -50,6 +59,23 @@ async def add_supplement(
     assert response.status_code == 201, response.text
     supplement: dict[str, Any] = response.json()
     return supplement
+
+
+async def find_food(client: httpx.AsyncClient, user: Headers, name: str) -> dict[str, Any]:
+    """The food of the catalogue that has exactly this name."""
+    params: dict[str, str | int] = {"search": name, "limit": 100}
+    response = await client.get("/api/v1/foods", params=params, headers=user)
+    assert response.status_code == 200, response.text
+    [food] = [food for food in response.json() if food["name"] == name]
+    found: dict[str, Any] = food
+    return found
+
+
+async def add(client: httpx.AsyncClient, owner: Headers, path: str, **body: object) -> Any:
+    """Creates a food, a meal or a diet day."""
+    response = await client.post(f"/api/v1/{path}", json=body, headers=owner)
+    assert response.status_code == 201, response.text
+    return response.json()
 
 
 def ago(days: int) -> str:

@@ -1,0 +1,138 @@
+import re
+from datetime import datetime, time
+from typing import Annotated, Self
+from uuid import UUID
+
+from pydantic import (
+    MISSING,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    PlainSerializer,
+    WithJsonSchema,
+)
+
+from src.domain.model.diet_day import MAX_MEALS, DietDay
+from src.domain.model.user import User
+from src.domain.services.images import ImageService
+from src.entrypoints.api.schemas.base import RequestBody
+from src.entrypoints.api.schemas.meal import EXAMPLE_ID, MealResponse
+from src.entrypoints.api.schemas.nutrition import TotalsResponse
+
+NAME = "1 to 100 characters"
+DESCRIPTION = "At most 2000 characters, such as when you follow it"
+MEALS = (
+    "Meals of your own, in any order. The same one can come back at another time."
+    f" From 1 to {MAX_MEALS}."
+)
+HOURS_AND_MINUTES = "([01][0-9]|2[0-3]):[0-5][0-9]"
+
+
+def _read_time(value: object) -> object:
+    if isinstance(value, time):
+        return value
+    # Pydantic would also accept seconds, a time zone or a number.
+    if not isinstance(value, str) or not re.fullmatch(HOURS_AND_MINUTES, value):
+        raise ValueError("must be a time such as 08:00")
+    return time.fromisoformat(value)
+
+
+TimeOfDay = Annotated[
+    time,
+    BeforeValidator(_read_time),
+    PlainSerializer(lambda value: value.strftime("%H:%M"), return_type=str, when_used="json"),
+    WithJsonSchema(
+        {
+            "type": "string",
+            "pattern": f"^{HOURS_AND_MINUTES}$",
+            "examples": ["08:00"],
+            "description": "Hours and minutes, without a date or a time zone",
+        }
+    ),
+]
+
+
+class MealTimeRequest(RequestBody):
+    time: TimeOfDay
+    meal_id: UUID
+
+
+class CreateDietDayRequest(RequestBody):
+    model_config = ConfigDict(
+        json_schema_extra={
+            "example": {
+                "name": "Journée ON",
+                "meals": [{"time": "08:00", "meal_id": EXAMPLE_ID}],
+            }
+        }
+    )
+
+    name: str = Field(description=NAME)
+    description: str | None = Field(default=None, description=DESCRIPTION)
+    meals: list[MealTimeRequest] = Field(default=[], max_length=MAX_MEALS, description=MEALS)
+
+
+class EditDietDayRequest(RequestBody):
+    model_config = ConfigDict(json_schema_extra={"example": {"name": "Journée OFF"}})
+
+    name: str | MISSING = Field(default=MISSING, description=NAME)
+    description: str | MISSING | None = Field(default=MISSING, description=DESCRIPTION)
+    meals: list[MealTimeRequest] | MISSING = Field(
+        default=MISSING, max_length=MAX_MEALS, description=f"Replaces the whole list. {MEALS}"
+    )
+
+
+class ReorderDietDaysRequest(RequestBody):
+    diet_day_ids: list[UUID] = Field(description="All your days, each one once")
+
+
+class DayMealResponse(BaseModel):
+    time: TimeOfDay
+    meal: MealResponse
+
+
+class DietDayResponse(BaseModel):
+    id: UUID
+    owner_id: UUID
+    name: str
+    description: str | None
+    created_at: datetime
+    meals: list[DayMealResponse] = Field(description="In the order of their times")
+    totals: TotalsResponse
+
+    @classmethod
+    def of(cls, diet_day: DietDay, images: ImageService) -> Self:
+        return cls(
+            id=diet_day.id,
+            owner_id=diet_day.owner_id,
+            name=diet_day.name,
+            description=diet_day.description,
+            created_at=diet_day.created_at,
+            meals=[
+                DayMealResponse(time=each.time, meal=MealResponse.of(each.meal, images))
+                for each in diet_day.meals
+            ],
+            totals=TotalsResponse.of(diet_day.totals),
+        )
+
+
+class DietDayOwner(BaseModel):
+    """Public, like `PublicProfile`: never add a private field."""
+
+    id: UUID
+    username: str
+    avatar_url: str | None
+
+
+class LatestDietDay(DietDayResponse):
+    owner: DietDayOwner
+
+    @classmethod
+    def with_owner(cls, diet_day: DietDay, owner: User, images: ImageService) -> Self:
+        return cls(
+            **dict(DietDayResponse.of(diet_day, images)),
+            owner=DietDayOwner(
+                id=owner.id, username=owner.username, avatar_url=images.url(owner.avatar_key)
+            ),
+        )

@@ -1,8 +1,9 @@
 from abc import ABC, abstractmethod
+from collections.abc import Collection
 from uuid import UUID
 
 from src.domain.model.page import Page
-from src.domain.model.user import User
+from src.domain.model.user import Profile, User
 
 
 class UserRepository(ABC):
@@ -21,8 +22,18 @@ class UserRepository(ABC):
     async def get_by_email(self, email: str) -> User | None: ...
 
     @abstractmethod
-    async def page(self, limit: int, offset: int) -> Page[User]:
-        """At most `limit` users after skipping `offset`, sorted by username whatever the case."""
+    async def get_all(self, user_ids: Collection[UUID]) -> list[User]:
+        """In no particular order. Those that do not exist are left out."""
+
+    @abstractmethod
+    async def profile(self, user_id: UUID) -> Profile | None: ...
+
+    @abstractmethod
+    async def page(self, limit: int, offset: int) -> Page[Profile]:
+        """At most `limit` profiles after skipping `offset`.
+
+        Sorted by username, whatever the case.
+        """
 
     @abstractmethod
     async def add(self, user: User) -> None:
