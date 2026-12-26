@@ -5,7 +5,7 @@ from fastapi import APIRouter, BackgroundTasks, Request
 
 from src.domain.model.email_link import LinkPurpose
 from src.entrypoints.api.deps import CurrentUser, Services
-from src.entrypoints.api.errors import ErrorResponse
+from src.entrypoints.api.errors import ErrorResponse, error
 from src.entrypoints.api.schemas.auth import (
     ForgottenPasswordRequest,
     LoginRequest,
@@ -80,7 +80,10 @@ async def logout(body: RefreshTokenRequest, _: CurrentUser, services: Services) 
     "/forgotten-password",
     summary="Receive a link to choose a new password",
     status_code=HTTPStatus.NO_CONTENT,
-    responses={429: {"model": ErrorResponse}},
+    responses={
+        422: error("invalid_email", "validation_error"),
+        429: error("email_quota_reached"),
+    },
 )
 async def request_password_link(
     body: ForgottenPasswordRequest, services: Services, background: BackgroundTasks
@@ -100,6 +103,7 @@ async def request_password_link(
     "/reset-password",
     summary="Choose a new password with the link",
     status_code=HTTPStatus.NO_CONTENT,
+    responses={422: error("invalid_link", "invalid_password", "validation_error")},
 )
 async def reset_password(
     body: ResetPasswordRequest, services: Services, background: BackgroundTasks
@@ -115,6 +119,7 @@ async def reset_password(
     "/verify-email",
     summary="Confirm your e-mail address with the link",
     status_code=HTTPStatus.NO_CONTENT,
+    responses={422: error("invalid_link", "validation_error")},
 )
 async def verify_email(body: VerifyEmailRequest, services: Services) -> None:
     """Works without logging in, because the link can be opened on another device."""

@@ -4,7 +4,7 @@ nothing."""
 import logging
 from dataclasses import replace
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 
@@ -87,7 +87,7 @@ async def test_the_link_changes_the_password_and_logs_out_every_device(
     await links.send_link(" Alice@Example.com ", RESET, Language.ENGLISH)
 
     [email] = mailer.sent
-    assert (email.kind, email.to, email.username) == (EmailKind.PASSWORD_RESET, ALICE, "Alice")
+    assert (email.kind, email.to, email.username) == (EmailKind.PASSWORD_RESET, ALICE, None)
     assert email.language is Language.ENGLISH
     assert email.url.startswith("https://front.example/reset-password#token=")
 
@@ -221,8 +221,8 @@ async def test_the_site_stops_at_its_daily_limits(
         with pytest.raises(EmailQuotaReachedError):
             await links.check_request(email)
     await links.send_link(ALICE, RESET, FRENCH)
-    await links.reset_password(token(mailer), NEW)
-    await links.announce_new_password(alice, FRENCH)
+    changed = await links.reset_password(token(mailer), NEW)
+    await links.announce_new_password(changed, FRENCH)
     assert len(mailer.sent) == 1
 
     # At midnight in France, which is 23:00 in UTC in winter.
@@ -234,12 +234,20 @@ async def test_the_site_stops_at_its_daily_limits(
 
 
 async def test_the_owner_is_told_that_the_password_changed(
-    links: EmailLinkService, mailer: FakeMailer, alice: User, work: InMemoryUnitOfWork
+    links: EmailLinkService,
+    mailer: FakeMailer,
+    alice: User,
+    work: InMemoryUnitOfWork,
+    clock: FakeClock,
 ) -> None:
+    # It tells how to take the account back: never at an address that can belong to a stranger.
     await links.announce_new_password(alice, FRENCH)
+    assert (mailer.sent, work.saved_daily_emails) == ([], {})
+
+    await links.announce_new_password(replace(alice, email_verified_at=clock.now()), FRENCH)
 
     [email] = mailer.sent
-    assert (email.kind, email.to) == (EmailKind.PASSWORD_CHANGED, ALICE)
+    assert (email.kind, email.to, email.username) == (EmailKind.PASSWORD_CHANGED, ALICE, "Alice")
     assert email.url == "https://front.example/login"
     assert sum(work.saved_daily_emails.values()) == 1
 
@@ -404,6 +412,64 @@ async def test_a_link_of_a_deleted_account_is_invalid(
         await links.reset_password(token(mailer), NEW)
     with pytest.raises(NotFoundError):
         await links.request_verification(uuid4(), FRENCH)
+
+
+async def test_the_username_only_goes_to_a_confirmed_address(
+    links: EmailLinkService, mailer: FakeMailer, alice: User
+) -> None:
+    """Anyone can register the address of someone else, with a link as their username."""
+    await links.send_link(ALICE, VERIFICATION, FRENCH)
+    await links.send_link(ALICE, RESET, FRENCH)
+    await links.verify_email(mailer.sent[0].url.partition("#token=")[2])
+    await links.send_link(ALICE, RESET, FRENCH)
+
+    assert [email.username for email in mailer.sent] == [None, None, "Alice"]
+
+
+async def test_correcting_to_the_same_address_keeps_the_links(
+    links: EmailLinkService, mailer: FakeMailer, alice: User
+) -> None:
+    for _ in range(3):
+        await links.send_link(ALICE, VERIFICATION, FRENCH)
+
+    user, message = await links.correct_email(alice.id, " ALICE@example.com", PASSWORD, FRENCH)
+
+    assert (user.email, message) == (ALICE, None)
+    await links.verify_email(token(mailer))
+
+
+async def test_an_account_deleted_before_its_link_leaves(
+    links: EmailLinkService,
+    mailer: FakeMailer,
+    alice: User,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def gone(self: InMemoryUserRepository, user_id: UUID) -> User:
+        raise NotFoundError("User not found")
+
+    monkeypatch.setattr(InMemoryUserRepository, "lock", gone)
+
+    await links.send_link(ALICE, RESET, FRENCH)
+
+    assert mailer.sent == []
+
+
+async def test_a_link_used_while_another_request_was_waiting_is_refused(
+    links: EmailLinkService, mailer: FakeMailer, alice: User, work: InMemoryUnitOfWork
+) -> None:
+    await links.send_link(ALICE, RESET, FRENCH)
+    lock = InMemoryUserRepository.lock
+
+    async def wait_for_the_other_request(self: InMemoryUserRepository, user_id: UUID) -> User:
+        await work.email_links.revoke_all(user_id, LinkPurpose, FakeClock().now())
+        return await lock(self, user_id)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(InMemoryUserRepository, "lock", wait_for_the_other_request)
+        with pytest.raises(InvalidLinkError):
+            await links.reset_password(token(mailer), NEW)
+
+    assert work.saved_users[alice.id] == alice
 
 
 async def test_a_mail_server_that_is_down_breaks_nothing_and_shows_nothing(

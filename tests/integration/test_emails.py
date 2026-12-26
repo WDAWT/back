@@ -2,7 +2,10 @@
 
 import asyncio
 import logging
+import re
+import smtplib
 import socket
+import ssl
 import time
 from collections.abc import Iterator
 from datetime import date
@@ -68,7 +71,8 @@ def silent_server() -> Iterator[int]:
 @pytest.mark.parametrize(
     ("changes", "reason"),
     [
-        ({"password": "a wrong one"}, "SMTPAuthenticationError 535"),
+        # Only the code: the answer of a server can name someone.
+        ({"password": "a wrong one"}, "SMTPAuthenticationError 535$"),
         # The local mailbox offers no encryption: nothing is sent, not even the password.
         ({"security": "starttls"}, "SMTPNotSupportedError: STARTTLS"),
         ({"security": "tls"}, "SSLError: "),
@@ -83,7 +87,7 @@ async def test_a_failure_says_why_and_names_nobody(
     with pytest.raises(EmailNotSentError) as error:
         await a_mailer(settings, **changes).send(E_MAIL)
 
-    assert str(error.value).startswith(reason)
+    assert re.match(reason, str(error.value))
     assert "camille" not in str(error.value)
 
 
@@ -117,6 +121,52 @@ async def test_a_silent_server_does_not_hold_the_api(
     assert time.monotonic() - started < 3
     # Meanwhile, the other requests went on.
     assert ticks > 10
+
+
+async def test_many_silent_servers_do_not_hold_the_passwords(
+    settings: Settings, silent_server: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Checking a password also needs a thread, and must not wait for the e-mails to give up."""
+    monkeypatch.setattr(smtp, "TIMEOUT", 0.2)
+    mailer = a_mailer(settings, host="127.0.0.1", port=silent_server)
+    e_mails = [asyncio.create_task(mailer.send(E_MAIL)) for _ in range(40)]
+    await asyncio.sleep(0)
+
+    password = asyncio.create_task(asyncio.to_thread(int))
+    finished, _ = await asyncio.wait([*e_mails, password], return_when=asyncio.FIRST_COMPLETED)
+
+    assert finished == {password}
+    failures = await asyncio.gather(*e_mails, return_exceptions=True)
+    assert {type(failure) for failure in failures} == {EmailNotSentError}
+
+
+@pytest.mark.parametrize("security", ["starttls", "tls"])
+async def test_the_certificate_of_the_server_is_checked(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch, security: str
+) -> None:
+    """Otherwise, someone in between could read the password and the links."""
+    contexts: list[ssl.SSLContext] = []
+
+    class Server:
+        def __init__(self, *_: object, context: ssl.SSLContext | None = None, **__: object) -> None:
+            if context is not None:
+                self.starttls(context)
+
+        def starttls(self, context: ssl.SSLContext) -> None:
+            contexts.append(context)
+            raise smtplib.SMTPServerDisconnected
+
+        def close(self) -> None: ...
+
+    monkeypatch.setattr(smtplib, "SMTP", Server)
+    monkeypatch.setattr(smtplib, "SMTP_SSL", Server)
+
+    with pytest.raises(EmailNotSentError):
+        await a_mailer(settings, security=security).send(E_MAIL)
+
+    [context] = contexts
+    assert context.verify_mode is ssl.CERT_REQUIRED
+    assert context.check_hostname
 
 
 @pytest.fixture

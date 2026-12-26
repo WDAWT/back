@@ -250,7 +250,35 @@ async def test_posts_sent_at_the_same_moment_keep_their_order(
         pages = [
             await read(client, alice, sort=sort, limit=5, offset=offset) for offset in (0, 5, 10)
         ]
-        assert len({title for page in pages for title in titles(page)}) == 12
+        found = [item["id"] for page in pages for item in page["items"]]
+        assert len(found) == 12
+        assert found == sorted(found)
+
+
+async def test_the_longest_texts(client: httpx.AsyncClient, admin: Headers) -> None:
+    longest = {"title": "é" * 100, "description": "é" * 2000}
+
+    post = await add(client, admin, "feedback", **IDEA | longest)
+    declined = await set_status(client, admin, post, "declined", decline_reason="é" * 500)
+
+    assert declined == post | {"status": "declined", "decline_reason": "é" * 500}
+    assert post == post | longest
+
+
+async def test_taking_one_vote_back_keeps_the_others(
+    client: httpx.AsyncClient, alice: Headers, bob: Headers
+) -> None:
+    posts = [await add(client, alice, "feedback", **IDEA) for _ in range(2)]
+    for post in posts:
+        await send(client, "PUT", f"/{post['id']}/vote", bob)
+
+    await send(client, "DELETE", f"/{posts[0]['id']}/vote", bob)
+
+    page = await read(client, bob)
+    assert [(item["id"], item["voted"]) for item in page["items"]] == [
+        (posts[1]["id"], True),
+        (posts[0]["id"], False),
+    ]
 
 
 async def test_five_votes_at_once_count_once(
@@ -393,4 +421,22 @@ async def test_two_accounts_deleted_at_once_with_votes_for_each_other(
         )
 
         assert [answer.status_code for answer in answers] == [204, 204]
+    assert (await read(client, admin))["total"] == 0
+
+
+async def test_deleting_an_account_with_more_posts_than_a_query_takes_values(
+    client: httpx.AsyncClient, container: Container, alice: Headers, admin: Headers
+) -> None:
+    await add(client, alice, "feedback", **IDEA)
+    async with container.database.engine.begin() as connection:
+        await connection.execute(
+            text(
+                "INSERT INTO feedback_posts SELECT gen_random_uuid(), author_id, category, title,"
+                " description, status, decline_reason, created_at, updated_at"
+                " FROM feedback_posts, generate_series(1, 33000)"
+            )
+        )
+
+    assert (await client.delete("/api/v1/users/me", headers=alice)).status_code == 204
+
     assert (await read(client, admin))["total"] == 0

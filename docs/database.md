@@ -149,7 +149,7 @@ erDiagram
     }
     daily_emails {
         date day PK
-        integer sent
+        smallint sent
     }
     feedback_posts {
         uuid id PK
@@ -367,7 +367,7 @@ The links sent by e-mail, to choose a new password or to confirm the address.
 | Column | Type | Constraints | Purpose |
 |---|---|---|---|
 | `day` | `date` | primary key | Day in France |
-| `sent` | `integer` | at least 1 | Number of e-mails sent that day, all accounts together |
+| `sent` | `smallint` | at least 1 | Number of e-mails sent that day, all accounts together |
 
 It refers to no account on purpose: deleting accounts must not give e-mails back. There is one row a day, and none is deleted.
 

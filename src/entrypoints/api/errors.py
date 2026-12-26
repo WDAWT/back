@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from http import HTTPStatus
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -32,6 +33,11 @@ STATUS_BY_ERROR: dict[type[DomainError], HTTPStatus] = {
 class ErrorResponse(BaseModel):
     code: str
     message: str
+
+
+def error(*codes: str) -> dict[str, Any]:
+    """How the documentation describes an answer: with the codes that the front end can receive."""
+    return {"model": ErrorResponse, "description": ", ".join(f"`{code}`" for code in codes)}
 
 
 def _response(

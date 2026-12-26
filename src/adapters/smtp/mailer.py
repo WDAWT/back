@@ -1,6 +1,7 @@
 import asyncio
 import smtplib
 import ssl
+from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
 from typing import Literal
 
@@ -12,10 +13,16 @@ type Security = Literal["starttls", "tls", "none"]
 
 # In seconds, for each exchange with the server.
 TIMEOUT = 10
+# How many e-mails leave at the same time. The others wait.
+THREADS = 4
 
 
 class SmtpMailer(Mailer):
-    """Works with any provider. `smtplib` waits for the server, so it runs in a thread."""
+    """Works with any provider. `smtplib` waits for the server, so it runs in a thread.
+
+    These threads are only for the e-mails. A server that does not answer would otherwise fill
+    those that check the passwords, and nobody could log in.
+    """
 
     def __init__(
         self,
@@ -33,11 +40,14 @@ class SmtpMailer(Mailer):
         self._username = username
         self._password = password
         self._sender = sender
+        self._threads = ThreadPoolExecutor(THREADS, thread_name_prefix="smtp")
 
     async def send(self, email: Email) -> None:
         message = compose(email, self._sender)
         try:
-            await asyncio.to_thread(self._deliver, message, email.to)
+            await asyncio.get_running_loop().run_in_executor(
+                self._threads, self._deliver, message, email.to
+            )
         except (smtplib.SMTPException, OSError) as error:
             # Without its cause, which can name the recipient.
             raise EmailNotSentError(_reason(error)) from None

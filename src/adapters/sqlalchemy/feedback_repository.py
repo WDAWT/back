@@ -91,22 +91,27 @@ class SqlAlchemyFeedbackRepository(
 
     async def delete_all(self, author_id: UUID, statuses: Collection[FeedbackStatus]) -> None:
         # Nobody can vote for them or change their status from now on.
-        posts = await self._session.execute(
-            select(FeedbackPostRow.id, FeedbackPostRow.status)
+        await self._session.execute(
+            select(FeedbackPostRow.id)
             .where(FeedbackPostRow.author_id == author_id)
             .order_by(FeedbackPostRow.id)
             .with_for_update()
         )
-        doomed = [post_id for post_id, status in posts if status in statuses]
+        # Never a list of identifiers: a query takes 32,767 values at most, and one account can
+        # have more posts.
+        doomed = FeedbackPostRow.author_id == author_id, FeedbackPostRow.status.in_(statuses)
+        doomed_ids = select(FeedbackPostRow.id).where(*doomed)
         # Then every vote that is about to go, always in the same order. Two members who voted for
         # each other and leave at the same time would otherwise wait for each other.
         await self._session.execute(
             select(FeedbackVoteRow.post_id)
-            .where(or_(FeedbackVoteRow.user_id == author_id, FeedbackVoteRow.post_id.in_(doomed)))
+            .where(
+                or_(FeedbackVoteRow.user_id == author_id, FeedbackVoteRow.post_id.in_(doomed_ids))
+            )
             .order_by(FeedbackVoteRow.post_id, FeedbackVoteRow.user_id)
             .with_for_update()
         )
-        await self._session.execute(delete(FeedbackPostRow).where(FeedbackPostRow.id.in_(doomed)))
+        await self._session.execute(delete(FeedbackPostRow).where(*doomed))
 
     async def add_vote(self, post_id: UUID, user_id: UUID, now: datetime) -> None:
         await self._session.execute(

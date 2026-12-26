@@ -41,7 +41,17 @@ def test_names_the_missing_variable(env: pytest.MonkeyPatch, name: str) -> None:
         ("SITE_URL", "front.example"),
         ("SMTP_PORT", "0"),
         ("SMTP_SECURITY", "ssl3"),
+        ("SITE_URL", "https://front.example/#/"),
+        ("SITE_URL", "https://front.example/#"),
+        ("SITE_URL", "https://front.example/?a=1"),
+        ("SITE_URL", "https://someone@front.example"),
+        ("SMTP_USERNAME", "clé"),
+        ("SMTP_PASSWORD", "mot de passe à changer"),
+        ("SMTP_PASSWORD", "hunter2\n"),
         ("EMAIL_FROM", "WDAWT <no-reply@front.example>"),
+        ("EMAIL_FROM", "no-reply@éxample.com"),
+        ("EMAIL_FROM", "no,reply@front.example"),
+        ("EMAIL_FROM", "no-reply@front..example"),
     ],
 )
 def test_refuses_an_invalid_value_without_showing_it(

@@ -4,7 +4,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks
 
 from src.entrypoints.api.deps import Admin, CurrentUser, Limit, Offset, Services
-from src.entrypoints.api.errors import ErrorResponse
+from src.entrypoints.api.errors import ErrorResponse, error
 from src.entrypoints.api.schemas.auth import (
     ChangePasswordRequest,
     CorrectedEmailResponse,
@@ -80,7 +80,11 @@ async def change_password(
     "/me/email-verification",
     summary="Receive a link to confirm your e-mail address",
     status_code=HTTPStatus.NO_CONTENT,
-    responses={401: ERROR, 409: ERROR, 429: ERROR},
+    responses={
+        401: ERROR,
+        409: error("email_verified"),
+        429: error("too_many_links", "email_quota_reached"),
+    },
 )
 async def request_verification(
     body: EmailVerificationRequest,
@@ -96,12 +100,18 @@ async def request_verification(
 @router.put(
     "/me/email",
     summary="Correct your e-mail address",
-    responses={401: ERROR, 409: ERROR},
+    responses={
+        401: ERROR,
+        409: error("email_verified", "email_taken"),
+        422: error("invalid_email", "wrong_password", "validation_error"),
+    },
 )
 async def correct_email(
     body: CorrectEmailRequest, user: CurrentUser, services: Services, background: BackgroundTasks
 ) -> CorrectedEmailResponse:
-    """Only until it is confirmed. Sends a link to the new address, and cancels the others."""
+    """Only until it is confirmed. Sends a link to the new address, and cancels those that the
+    previous one received.
+    """
     corrected, message = await services.email_links.correct_email(
         user.id, body.email, body.current_password.get_secret_value(), body.language
     )

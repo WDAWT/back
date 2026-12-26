@@ -13,7 +13,7 @@ from src.domain.model.feedback import (
     FeedbackStatus,
 )
 from src.entrypoints.api.deps import Admin, CurrentUser, Limit, Offset, Services
-from src.entrypoints.api.errors import ErrorResponse
+from src.entrypoints.api.errors import error
 from src.entrypoints.api.schemas.feedback import (
     CreateFeedbackRequest,
     EditFeedbackRequest,
@@ -22,8 +22,11 @@ from src.entrypoints.api.schemas.feedback import (
     FeedbackStatusRequest,
 )
 
-ERROR = {"model": ErrorResponse}
-router = APIRouter(prefix="/feedback", tags=["feedback"], responses={401: ERROR})
+UNKNOWN, FORBIDDEN = error("not_found"), error("forbidden")
+LOCKED, CLOSED = error("feedback_locked"), error("votes_closed")
+router = APIRouter(
+    prefix="/feedback", tags=["feedback"], responses={401: error("invalid_access_token")}
+)
 
 
 @router.get("", summary="Browse the ideas and the bugs")
@@ -47,7 +50,7 @@ async def browse_feedback(
     return FeedbackPage.of(page, counts, services.images)
 
 
-@router.get("/{post_id}", summary="Read an idea or a bug", responses={404: ERROR})
+@router.get("/{post_id}", summary="Read an idea or a bug", responses={404: UNKNOWN})
 async def read_feedback(post_id: UUID, user: CurrentUser, services: Services) -> FeedbackResponse:
     return FeedbackResponse.of(await services.feedback.get(user, post_id), services.images)
 
@@ -63,7 +66,7 @@ async def create_feedback(
 @router.patch(
     "/{post_id}",
     summary="Edit one of your posts",
-    responses={403: ERROR, 404: ERROR, 409: ERROR},
+    responses={403: FORBIDDEN, 404: UNKNOWN, 409: LOCKED},
 )
 async def edit_feedback(
     post_id: UUID, body: EditFeedbackRequest, user: CurrentUser, services: Services
@@ -76,7 +79,7 @@ async def edit_feedback(
 @router.put(
     "/{post_id}/status",
     summary="Change the status of a post, as an admin",
-    responses={403: ERROR, 404: ERROR},
+    responses={403: FORBIDDEN, 404: UNKNOWN},
 )
 async def change_feedback_status(
     post_id: UUID, body: FeedbackStatusRequest, admin: Admin, services: Services
@@ -90,7 +93,7 @@ async def change_feedback_status(
     "/{post_id}",
     summary="Delete a post",
     status_code=HTTPStatus.NO_CONTENT,
-    responses={403: ERROR, 404: ERROR, 409: ERROR},
+    responses={403: FORBIDDEN, 404: UNKNOWN, 409: LOCKED},
 )
 async def delete_feedback(post_id: UUID, user: CurrentUser, services: Services) -> None:
     """Yours while it is `pending` or `declined`. An admin can delete any post."""
@@ -100,7 +103,7 @@ async def delete_feedback(post_id: UUID, user: CurrentUser, services: Services) 
 @router.put(
     "/{post_id}/vote",
     summary="Vote for a post",
-    responses={403: ERROR, 404: ERROR, 409: ERROR},
+    responses={403: FORBIDDEN, 404: UNKNOWN, 409: CLOSED},
 )
 async def vote_for_feedback(
     post_id: UUID, user: CurrentUser, services: Services
@@ -112,7 +115,7 @@ async def vote_for_feedback(
 @router.delete(
     "/{post_id}/vote",
     summary="Take your vote back",
-    responses={403: ERROR, 404: ERROR, 409: ERROR},
+    responses={403: FORBIDDEN, 404: UNKNOWN, 409: CLOSED},
 )
 async def take_feedback_vote_back(
     post_id: UUID, user: CurrentUser, services: Services

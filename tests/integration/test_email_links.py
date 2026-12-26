@@ -222,6 +222,83 @@ async def test_three_links_an_hour_even_all_at_once(
     assert len(await mailbox.read()) == 5
 
 
+async def test_the_links_of_each_member_are_their_own(
+    client: httpx.AsyncClient, container: Container, mailbox: Mailbox
+) -> None:
+    alice = bearer(await register(client))
+    of_alice = await mailbox.last_token()
+    await register(client, "Bob")
+    of_bob = await mailbox.last_token()
+    # One is a day old: it neither works nor counts any more.
+    await execute(
+        container,
+        "UPDATE email_links SET created_at = created_at - interval '1 day',"
+        " expires_at = expires_at - interval '1 day'"
+        " WHERE user_id = (SELECT id FROM users WHERE username = 'Bob')",
+    )
+
+    for _ in range(5):
+        await forget(client)
+    assert len(await mailbox.read()) == 4
+    async with container.database.engine.connect() as connection:
+        assert await connection.scalar(text("SELECT count(*) FROM email_links")) == 4
+
+    # Alice has had hers: Bob can still receive some, and his old one leaves.
+    await forget(client, "bob@example.com")
+    assert (await mailbox.last())["To"][0]["Address"] == "bob@example.com"
+    async with container.database.engine.connect() as connection:
+        assert await connection.scalar(text("SELECT count(*) FROM email_links")) == 4
+    assert (await verify(client, of_bob)).status_code == 422
+
+    # A new password only cancels the links that could change it again.
+    body = {"current_password": PASSWORD, "new_password": NEW}
+    assert (await client.put(f"{ME}/password", json=body, headers=alice)).status_code == 200
+    assert (await verify(client, of_alice)).status_code == 204
+
+
+async def test_three_links_an_hour_for_a_member_who_asks_ten_times_at_once(
+    client: httpx.AsyncClient, mailbox: Mailbox
+) -> None:
+    alice = bearer(await register(client))
+
+    answers = await asyncio.gather(
+        *(client.post(f"{ME}/email-verification", json={}, headers=alice) for _ in range(10))
+    )
+
+    assert Counter(answer.status_code for answer in answers) == {204: 2, 429: 8}
+    assert len(await mailbox.read()) == 3
+
+
+async def test_an_old_link_never_confirms_the_new_address(
+    client: httpx.AsyncClient, mailbox: Mailbox
+) -> None:
+    for number in range(8):
+        alice = bearer(await register(client, f"Alice{number}"))
+        old = await mailbox.last_token()
+
+        confirmed, corrected = await asyncio.gather(
+            verify(client, old), correct(client, alice, f"alicia{number}@example.com")
+        )
+
+        assert (confirmed.status_code, corrected.status_code) in {(204, 409), (422, 200)}
+        mine = await me(client, alice)
+        assert mine["email_verified"] is (confirmed.status_code == 204)
+        assert mine["email"].startswith("alice" if mine["email_verified"] else "alicia")
+
+
+async def test_the_address_is_corrected_once_the_site_sends_no_more_confirmations(
+    client: httpx.AsyncClient, container: Container, mailbox: Mailbox
+) -> None:
+    alice = bearer(await register(client))
+    await execute(container, "UPDATE daily_emails SET sent = :sent", sent=MAX_DAILY_VERIFICATIONS)
+
+    corrected = await correct(client, alice, "alicia@example.com")
+
+    assert corrected.json() == {"email": "alicia@example.com", "link_sent": False}
+    assert (await me(client, alice))["email"] == "alicia@example.com"
+    assert len(await mailbox.read()) == 1
+
+
 async def test_the_site_never_sends_more_than_its_daily_limits(
     client: httpx.AsyncClient, container: Container, mailbox: Mailbox
 ) -> None:
@@ -277,11 +354,14 @@ async def test_correcting_the_address(client: httpx.AsyncClient, mailbox: Mailbo
     alice = bearer(await register(client))
     old = await mailbox.last_token()
 
-    corrected = await correct(client, alice, " Alicia@Example.com")
+    body = {"email": " Alicia@Example.com", "current_password": PASSWORD, "language": "en"}
+    corrected = await client.put(f"{ME}/email", json=body, headers=alice)
 
     assert corrected.status_code == 200
     assert corrected.json() == {"email": "alicia@example.com", "link_sent": True}
-    assert (await mailbox.last())["To"][0]["Address"] == "alicia@example.com"
+    received = await mailbox.last()
+    assert received["To"][0]["Address"] == "alicia@example.com"
+    assert received["Subject"] == "Confirm your e-mail"
     assert (await log_in(client, PASSWORD)).status_code == 401
     assert (await log_in(client, PASSWORD, "alicia@example.com")).status_code == 200
     # The previous address may belong to a stranger.
@@ -356,8 +436,9 @@ async def test_the_command_of_the_maintainer(
     assert len(await mailbox.read()) == 1
     assert (await reset(client, token)).status_code == 204
     alice = bearer((await log_in(client, NEW)).json())
-    # Nobody proved that this address is the right one.
+    # Nobody proved that this address is the right one, so it is not told how to take the account.
     assert (await me(client, alice))["email_verified"] is False
+    assert len(await mailbox.read()) == 1
     with pytest.raises(SystemExit, match="User not found"):
         await run("Nobody")
 

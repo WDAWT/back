@@ -90,9 +90,9 @@ Do this once, before deploying v0.3:
 
 1. Create an account on Mailjet.
 2. In the settings of the senders and domains, add a domain that is only used to send, such as `mail.example.com`.
-3. At the registrar, add the three `TXT` records that Mailjet shows for this domain, exactly as they are written there: one proves that it is yours, one is the signature (DKIM), and one lists the allowed servers (SPF).
-4. Ask Mailjet to check them. It can take 24 hours. Without them, most e-mails end up in the spam folder.
-5. Set the variables:
+3. At the registrar, add the three records that Mailjet shows for this domain, with the same type, name and value: one proves that it is yours, one is the signature (DKIM), and one lists the allowed servers (SPF). Many registrars add the main domain to the name by themselves: do not write it twice.
+4. Ask Mailjet to check them. It can take up to 48 hours. Without them, most e-mails end up in the spam folder.
+5. Set the variables. The previous version ignores them, so they can be there before the deployment. Mailjet shows the secret key only once:
 
 | Variable | Value |
 |---|---|
@@ -114,11 +114,13 @@ Then ask for a new password on the site. If nothing arrives within a minute, loo
 | `TimeoutError`, `ConnectionRefusedError`, `gaierror` | `SMTP_HOST`, `SMTP_PORT` and what the pod is allowed to reach |
 | `SSLCertVerificationError` | the host name, or a proxy in between |
 
-No line in the logs means that the e-mail left, or that the address has no account or has already received 3 links in the hour. Mailjet then tells what became of it.
+A line `No e-mail` is not a failure: the limits did their work. `TooManyLinksError` means that this member already had 3 links in the hour or 5 in the day, and `EmailQuotaReachedError` that the site sent its 100 e-mails of the day, or 60 for a confirmation.
+
+Without any line, the e-mail left, or the address has no account. Mailjet tells what became of it.
 
 ### When a member cannot receive the e-mail
 
-This command prints a link that works once, for one hour. Make sure that you are talking to the right person, then give it to them:
+This command prints a link that works once, for one hour. Make sure that you are talking to the right person, then give it to them. If their address was mistyped, they should correct it as soon as they are logged in. The link counts among the 3 an hour and 5 a day of this member:
 
 ```bash
 kubectl exec deploy/wdawt-api -- python -m src.entrypoints.cli create-password-link --username Alice

@@ -100,6 +100,11 @@ VOTES: dict[tuple[str, FeedbackStatus], Refusal] = {
         )
     },
 }
+# An admin who wrote the post: the rights of its author and those of an admin.
+OWN_EDITS: dict[FeedbackStatus, Refusal] = {
+    PENDING: None,
+    **dict.fromkeys((IN_PROGRESS, DONE, DECLINED), LOCKED),
+}
 PEOPLE = {user.username: user for user in (ALICE, BOB, ADMIN)}
 
 
@@ -173,6 +178,36 @@ async def test_who_votes_for_a_post_of_alice(
     for _ in range(2):
         view = await feedback.take_vote_back(PEOPLE[who], post.id)
         assert (view.votes, view.voted) == (1, False)
+
+
+@pytest.mark.parametrize("status", FeedbackStatus)
+async def test_an_admin_and_their_own_post(
+    feedback: FeedbackService, work: InMemoryUnitOfWork, status: FeedbackStatus
+) -> None:
+    post = a_post(work, status, author=ADMIN)
+
+    if (refusal := OWN_EDITS[status]) is None:
+        assert (await feedback.update(ADMIN, post.id, title="PDF")).post.title == "PDF"
+    else:
+        with pytest.raises(refusal):
+            await feedback.update(ADMIN, post.id, title="PDF")
+    for action in (feedback.vote, feedback.take_vote_back):
+        with pytest.raises(FORBIDDEN):
+            await action(ADMIN, post.id)
+    await feedback.delete(ADMIN, post.id)
+    assert work.saved_posts == {}
+
+
+async def test_taking_one_vote_back_keeps_the_others(
+    feedback: FeedbackService, work: InMemoryUnitOfWork
+) -> None:
+    first, second = a_post(work), a_post(work)
+    for post in (first, second):
+        await feedback.vote(BOB, post.id)
+
+    await feedback.take_vote_back(BOB, first.id)
+
+    assert work.saved_votes == {(second.id, BOB.id)}
 
 
 @pytest.mark.parametrize("before", FeedbackStatus)

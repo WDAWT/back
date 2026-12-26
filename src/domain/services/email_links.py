@@ -105,7 +105,13 @@ class EmailLinkService:
         return changed
 
     async def announce_new_password(self, user: User, language: Language) -> None:
-        """Warns the owner of the account, in case someone else changed the password."""
+        """Warns the owner of the account, in case someone else changed the password.
+
+        Only at a confirmed address: this e-mail tells how to take the account back, and a mistyped
+        address belongs to a stranger.
+        """
+        if user.email_verified_at is None:
+            return
         kind = EmailKind.PASSWORD_CHANGED
         async with self._unit_of_work() as work:
             if not await work.daily_emails.add_one(self._clock.today(), kind.daily_limit):
@@ -144,7 +150,8 @@ class EmailLinkService:
             now = self._clock.now()
             corrected = replace(user, email=email, updated_at=now)
             await work.users.update(corrected)
-            await work.email_links.revoke_all(user_id, LinkPurpose, now)
+            if email != user.email:
+                await work.email_links.revoke_all(user_id, LinkPurpose, now)
             message: Email | None
             try:
                 message = await self._create_link(
@@ -159,13 +166,15 @@ class EmailLinkService:
         async with self._unit_of_work() as work:
             user = await self._use(work, token, LinkPurpose.EMAIL_VERIFICATION)
             now = self._clock.now()
-            if user.email_verified_at is None:
-                await work.users.update(replace(user, email_verified_at=now, updated_at=now))
+            # Confirming cancels the other links of this kind, so this is always the first time.
+            await work.users.update(replace(user, email_verified_at=now, updated_at=now))
             await work.email_links.revoke_all(user.id, [LinkPurpose.EMAIL_VERIFICATION], now)
             await work.commit()
 
     async def create_password_link(self, username: str) -> str:
-        """Only for the command line: no route may call this. Sends nothing and has no limit."""
+        """Only for the command line: no route may call this. Sends nothing and is never refused,
+        but counts among the links that this user can receive.
+        """
         async with self._unit_of_work() as work:
             user = await work.users.get_by_username(clean_username(username))
         if user is None:
@@ -199,7 +208,8 @@ class EmailLinkService:
             raise EmailQuotaReachedError
         token = self._tokens.create_secret_token()
         url = await self._save_link(work, user.id, purpose, token)
-        return Email(kind, user.email, user.username, language, url)
+        username = None if user.email_verified_at is None else user.username
+        return Email(kind, user.email, username, language, url)
 
     async def _save_link(
         self, work: UnitOfWork, user_id: UUID, purpose: LinkPurpose, token: str

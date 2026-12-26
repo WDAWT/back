@@ -5,6 +5,9 @@ from typing import Annotated, Literal
 from pydantic import AnyHttpUrl, Field, SecretStr, ValidationError, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
+from src.domain.exceptions import InvalidEmailError
+from src.domain.model.user import clean_email
+
 # The value of .env.example starts with this. It is public, so prod refuses it.
 LOCAL_SECRET_PREFIX = "local-only"  # noqa: S105
 
@@ -34,7 +37,7 @@ class Settings(BaseSettings):
     smtp_security: Literal["starttls", "tls", "none"] = "starttls"
     smtp_username: SecretStr = Field(min_length=1)
     smtp_password: SecretStr = Field(min_length=1)
-    email_from: str = Field(pattern=r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$")
+    email_from: str
 
     # In France.
     restock_reminders_hour: int = Field(default=8, ge=0, le=23)
@@ -52,6 +55,31 @@ class Settings(BaseSettings):
         if not value.get_secret_value().startswith("postgresql+asyncpg://"):
             raise ValueError("must start with postgresql+asyncpg://")
         return value
+
+    @field_validator("site_url")
+    @classmethod
+    def refuse_more_than_an_address(cls, value: AnyHttpUrl) -> AnyHttpUrl:
+        # The path and the token of each link come right after it.
+        if value.username or value.password or value.query is not None or "#" in str(value):
+            raise ValueError("must be a plain address, such as https://example.com")
+        return value
+
+    @field_validator("smtp_username", "smtp_password")
+    @classmethod
+    def require_what_smtp_can_send(cls, value: SecretStr) -> SecretStr:
+        text = value.get_secret_value()
+        # A line break at the end is easy to add by mistake when creating a secret.
+        if not text.isascii() or not text.isprintable():
+            raise ValueError("must be printable ASCII characters, without a line break")
+        return value
+
+    @field_validator("email_from")
+    @classmethod
+    def require_an_address(cls, value: str) -> str:
+        try:
+            return clean_email(value)
+        except InvalidEmailError as error:
+            raise ValueError("must be an e-mail address, without a name") from error
 
     @model_validator(mode="after")
     def refuse_example_secret_in_prod(self) -> Settings:

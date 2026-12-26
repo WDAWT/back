@@ -19,7 +19,7 @@ class _Text:
     notes: tuple[str, str]
 
 
-HELLO = {Language.FRENCH: "Bonjour", Language.ENGLISH: "Hello"}
+GREETINGS = {Language.FRENCH: "Bonjour", Language.ENGLISH: "Hello"}
 
 TEXTS = {
     (EmailKind.PASSWORD_RESET, Language.FRENCH): _Text(
@@ -83,7 +83,7 @@ TEXTS = {
 }
 
 PLAIN = Template("""\
-$hello $username,
+$greeting,
 
 $message
 
@@ -124,7 +124,7 @@ font-size:0;line-height:0;">&nbsp;</td>
 </tr></table></td>
 <td valign="middle" style="padding-left:9px;font-size:17px;font-weight:700;">WDAWT</td>
 </tr></table>
-<h1 style="margin:18px 0 0;font-size:24px;line-height:30px;font-weight:700;">$hello $username</h1>
+<h1 style="margin:18px 0 0;font-size:24px;line-height:30px;font-weight:700;">$greeting</h1>
 <p style="margin:16px 0 0;">$message</p>
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0;"><tr>
 <td style="background:#047857;border-radius:8px;">
@@ -147,8 +147,7 @@ What Drugs Are We Taking, $site</p>
 def compose(email: Email, sender: str) -> EmailMessage:
     text = TEXTS[email.kind, email.language]
     values = {
-        "hello": HELLO[email.language],
-        "username": email.username,
+        "greeting": " ".join(filter(None, (GREETINGS[email.language], email.username))),
         "language": email.language.value,
         "subject": text.subject,
         "message": text.message,

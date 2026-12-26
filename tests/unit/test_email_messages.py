@@ -15,7 +15,7 @@ LINK = "https://front.example/reset-password#token=a-token"
 def an_email(
     kind: EmailKind = EmailKind.PASSWORD_RESET,
     language: Language = Language.FRENCH,
-    username: str = "Camille",
+    username: str | None = "Camille",
 ) -> Email:
     return Email(kind, "camille@example.com", username, language, LINK)
 
@@ -37,6 +37,15 @@ def test_both_versions_have_the_link_and_the_name(kind: EmailKind, language: Lan
         assert "Camille" in version
         assert "What Drugs Are We Taking, front.example" in version
         assert "$" not in version
+
+
+@pytest.mark.parametrize(("language", "greeting"), [("fr", "Bonjour"), ("en", "Hello")])
+def test_an_address_that_nobody_confirmed_receives_no_name(language: str, greeting: str) -> None:
+    text, page = parts(an_email(language=Language(language), username=None))
+
+    assert text.startswith(f"{greeting},\n")
+    assert f">{greeting}</h1>" in page
+    assert "None" not in text + page
 
 
 def test_each_e_mail_has_its_own_subject() -> None:

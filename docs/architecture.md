@@ -109,6 +109,8 @@ Logging in gives two tokens:
 
 Logging out ends one session. Changing the password ends them all, and gives new tokens to the device that made the change. The access tokens already issued still work until they expire.
 
+Opening or renewing a session locks the user, like changing the password. Someone who tries the old password or a stolen token at that very moment therefore gets no session that survives the change.
+
 A refresh token that was already used is refused, but the other sessions stay open. Two tabs can send the same token at the same time, and this must not log the user out everywhere. The front end should renew the tokens once and share them between its tabs.
 
 A failed login gives the same answer in the same time, whether the address has an account or not. Registering does say that an address is taken: hiding it would make everyone wait for an e-mail before their account works.
@@ -133,6 +135,10 @@ The request says in which `language` to write, because the front end knows it an
 
 Sending can take several seconds, or fail. A route therefore gives the message to `BackgroundTasks`, which runs once the user has their answer. A failure only leaves a line in the logs: nothing is sent again, and the user asks for another link. Neither this line nor `repr(Email)` contains an address or a token.
 
+`SmtpMailer` has its own threads. A mail server that does not answer keeps them busy, but not those that check the passwords.
+
+Anyone can register the address of someone else. The username therefore only appears in the e-mails to a confirmed address: otherwise, a link chosen as a username would reach strangers in a genuine e-mail of the site.
+
 The site sends 100 e-mails a day at most, whatever happens: the free plan of the provider stops at 200. The links to confirm an address stop at 60, because anyone can cause them by creating accounts, so 40 always remain for the passwords. `DailyEmailRepository.add_one` checks and counts in a single statement, just before the commit: simultaneous requests cannot exceed the limit, and an e-mail is counted even if it then fails to leave.
 
 Locally and in the tests, Mailpit receives everything. Each test sends from an address of its own, which finds its messages.
@@ -146,9 +152,9 @@ Locally and in the tests, Mailpit receives everything. Each test sends from an a
 - **Asking for a new password never says who has an account.** The answer leaves before the account is looked for, so its delay says nothing either. When the account has reached its limit, nothing happens and nothing says so.
 - **A wrong link always gives the same error**, `invalid_link`, whether it was used, canceled, too old or forged.
 
-Choosing a new password cancels the other links, logs out every device and sends a warning to the owner. It also confirms the address, since the link was received there. The front end then asks to log in.
+Choosing a new password cancels the other links, logs out every device and sends a warning to the owner. Like the link, this warning tells how to take the account back, so it only goes to a confirmed address. Using the link also confirms the address, since the link was received there. The front end then asks to log in.
 
-An address that nobody confirmed can be corrected, with the password. This cancels the links already sent, which a stranger may have received. Once confirmed, it cannot change any more. Nothing else depends on it: the front end only shows a reminder.
+An address that nobody confirmed can be corrected, with the password. This cancels the links already sent to the previous one, which a stranger may have received. Once confirmed, it cannot change any more. Nothing else depends on it: the front end only shows a reminder.
 
 The command `create-password-link` prints a link for a user who cannot receive the e-mail. Its token starts with `manual.`, which is part of what is hashed, and using it does not confirm the address: nobody proved it was right.
 
@@ -210,7 +216,7 @@ Once someone works on a post, its text is the only trace of what was asked, so i
 
 `FeedbackPost` holds these rules, and `FeedbackService` applies them once the post is locked. An admin who starts on it at the same moment therefore either finds it with its last change, or keeps it as it was: the change is refused with `feedback_locked`.
 
-Nobody votes for their own post. The votes are counted at each read. They stay when a post is done or declined, but do not change any more. A vote holds the post, so it cannot arrive after it was closed.
+Nobody votes for their own post. The votes are counted at each read. They stay when a post is done or declined, and nobody can add or take back one any more. Those of a deleted account still go. A vote holds the post, so it cannot arrive after it was closed.
 
 Deleting an account deletes its `pending` and `declined` posts. The others stay without a name. `delete_all` locks everything that is about to go in the same order: two members who voted for each other can leave at the same time.
 
