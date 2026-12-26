@@ -19,7 +19,9 @@ from sqlalchemy import (
     SmallInteger,
     String,
     Time,
+    UniqueConstraint,
     func,
+    true,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
@@ -57,6 +59,10 @@ class UserRow(Base):
     avatar_key: Mapped[str | None] = mapped_column(String(255))
     background_key: Mapped[str | None] = mapped_column(String(255))
     restock_reminders_enabled: Mapped[bool]
+    # The only two defaults of the schema: during a deployment, the previous version still creates
+    # accounts without knowing these columns.
+    health_frequency: Mapped[str] = mapped_column(String(20), server_default="daily")
+    health_shared: Mapped[bool] = mapped_column(server_default=true())
     # Empty until the owner opens the link sent to the address.
     email_verified_at: Mapped[datetime | None]
     created_at: Mapped[datetime]
@@ -68,6 +74,7 @@ class UserRow(Base):
         CheckConstraint(
             "cardinality(roles) >= 1 AND roles <@ ARRAY['user', 'admin']::varchar[]", name="roles"
         ),
+        CheckConstraint("health_frequency IN ('daily', 'weekly')", name="health_frequency"),
         # "Alice" and "alice" are the same username.
         Index("uq_users_username", func.lower(username), unique=True),
     )
@@ -401,3 +408,47 @@ class FeedbackVoteRow(Base):
         ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
     )
     created_at: Mapped[datetime]
+
+
+_SCORES = "sleep_quality, digestion_quality, stress_level, pain_level, fatigue_level"
+
+
+class HealthEntryRow(Base):
+    __tablename__ = "health_entries"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    period: Mapped[str] = mapped_column(String(20))
+    # The day, or the Monday of the week.
+    starts_on: Mapped[date]
+    sleep_minutes: Mapped[int | None]
+    sleep_quality: Mapped[int | None]
+    digestion_quality: Mapped[int | None]
+    stress_level: Mapped[int | None]
+    pain_level: Mapped[int | None]
+    fatigue_level: Mapped[int | None]
+    has_soreness: Mapped[bool | None]
+    soreness_areas: Mapped[str | None] = mapped_column(String(500))
+    notes: Mapped[str | None] = mapped_column(String(2000))
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        # Its index also serves the foreign key, and the list from the newest to the oldest.
+        UniqueConstraint("owner_id", "starts_on", "period"),
+        CheckConstraint("period IN ('day', 'week')", name="period"),
+        CheckConstraint(
+            "period = 'day' OR EXTRACT(isodow FROM starts_on) = 1", name="week_starts_on_monday"
+        ),
+        CheckConstraint("sleep_minutes BETWEEN 0 AND 1440", name="sleep_minutes"),
+        # Both functions ignore the scores that are not given.
+        CheckConstraint(
+            f"least({_SCORES}) >= 0 AND greatest({_SCORES}) <= 10",
+            name="scores",
+        ),
+        CheckConstraint("soreness_areas IS NULL OR has_soreness IS TRUE", name="soreness_areas"),
+        CheckConstraint("soreness_areas <> '' AND notes <> ''", name="texts_not_empty"),
+        CheckConstraint(
+            f"num_nonnulls(sleep_minutes, {_SCORES}, has_soreness, notes) >= 1", name="not_empty"
+        ),
+    )
