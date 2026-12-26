@@ -1,8 +1,8 @@
 # Working rules
 
-Backend of WDAWT, a site to share and track food supplements, meals and diet days. The name is a joke: in the code, the word is always `supplement`, never `drug`.
+Backend of WDAWT, a site to share and track food supplements, meals, diet days and how members feel. The name is a joke: in the code, the word is always `supplement`, never `drug`.
 
-At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.3`).
+At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.4`).
 
 ## Who does what
 
@@ -102,4 +102,7 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - A supplement in a meal counts in its totals when it has a nutrition, but never changes the stock, which follows the dose.
 - Deleting a food, a supplement or a meal removes it from where it was used. The front end warns first.
 - A diet day is a model without a date, not a diary of what was eaten.
-- v0.2.0 and v0.3.0 are each delivered in a single pull request per repository, at the request of the maintainer.
+- The health entries are shared by default, without a question before the first one. The form says who reads them, with a link to the setting.
+- The sharing of the health entries is one setting for the whole history, never a choice for each entry. Only members read them, not visitors.
+- An admin has no right on the health entries of the others: they cannot change or delete them, nor read those that are private.
+- v0.2.0, v0.3.0 and v0.4.0 are each delivered in a single pull request per repository, at the request of the maintainer.

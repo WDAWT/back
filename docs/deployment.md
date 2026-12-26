@@ -196,7 +196,12 @@ Put nothing after the API, neither a later wave nor a `PostSync` hook: Argo CD w
 
 To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
 
-To go back from v0.3 to v0.2.0, there are two ways:
+To go back from v0.4 to v0.3.0, there are two ways:
+
+- **Keep the health entries**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. The entries and their settings wait until v0.4 is back.
+- **Undo the schema**: `alembic downgrade 3f0a1c7be942`, with the v0.4 image. This deletes every health entry.
+
+To go back from v0.3 to v0.2.0, there are two ways too:
 
 - **Keep the ideas, the bugs and the votes**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. While it runs, a deleted account leaves all its posts without a name, instead of only some of them.
 - **Undo the schema**: `alembic downgrade 81c1f0a62d3e`, with the v0.3 image. This deletes every post and vote, and forgets which addresses are confirmed.
@@ -206,7 +211,7 @@ To go back from v0.2 to v0.1.0, there are two ways too:
 - **Keep the meals and the days**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. While it runs, changing the unit of a supplement does not erase its nutrition: check these values once v0.2 is back.
 - **Undo the schema**: `alembic downgrade db99139cc158`, with the v0.2 image. This deletes every food, meal and day.
 
-Save the database first in both cases.
+Save the database first in every case.
 
 ## Daily job
 
