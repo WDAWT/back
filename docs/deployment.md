@@ -70,10 +70,59 @@ The API checks them when it starts. If one is missing or invalid, it stops and n
 | `S3_BUCKET` | | Name of the bucket |
 | `S3_ACCESS_KEY_ID` | yes | |
 | `S3_SECRET_ACCESS_KEY` | yes | |
+| `SITE_URL` | | Address of the front end, where the links of the e-mails lead: `https://app.example.com`. `prod` requires `https`. |
+| `SMTP_HOST` | | Server that sends the e-mails, see [E-mails](#e-mails) |
+| `SMTP_PORT` | | `587` by default |
+| `SMTP_SECURITY` | | `starttls` by default, or `tls`, usually with the port 465. `none` is only for a local server: `prod` refuses it. |
+| `SMTP_USERNAME` | yes | |
+| `SMTP_PASSWORD` | yes | |
+| `EMAIL_FROM` | | Sender of the e-mails: `no-reply@mail.example.com` |
 | `RESTOCK_REMINDERS_HOUR` | | Hour at which the restock reminders are created every day, in France: `8` by default |
 | `FORWARDED_ALLOW_IPS` | | `*` if the API can only be reached through the ingress. It then trusts the `X-Forwarded-*` headers, which hold the client's address and `https`. |
 
 The image already contains its version: do not set `APP_VERSION`.
+
+## E-mails
+
+The API sends its e-mails through any SMTP server. The one of WDAWT is [Mailjet](https://www.mailjet.com), on its free plan: no card, 200 e-mails a day and 6,000 a month. What exceeds waits, and nothing is ever charged. Each environment stops by itself at 100 e-mails a day, so `dev` and `prod` together stay within the 200.
+
+Do this once, before deploying v0.3:
+
+1. Create an account on Mailjet.
+2. In the settings of the senders and domains, add a domain that is only used to send, such as `mail.example.com`.
+3. At the registrar, add the three `TXT` records that Mailjet shows for this domain, exactly as they are written there: one proves that it is yours, one is the signature (DKIM), and one lists the allowed servers (SPF).
+4. Ask Mailjet to check them. It can take 24 hours. Without them, most e-mails end up in the spam folder.
+5. Set the variables:
+
+| Variable | Value |
+|---|---|
+| `SMTP_HOST` | `in-v3.mailjet.com` |
+| `SMTP_PORT` | `587` |
+| `SMTP_SECURITY` | `starttls` |
+| `SMTP_USERNAME` | the API key of the account |
+| `SMTP_PASSWORD` | its secret key |
+| `EMAIL_FROM` | `no-reply@mail.example.com`, with the domain of step 2 |
+
+The pod must be allowed to open connections to this host and port. If a network policy or a provider blocks 587, Mailjet also answers on 2525 with `starttls`, and on 465 with `tls`.
+
+Then ask for a new password on the site. If nothing arrives within a minute, look for `Could not send an e-mail` in the logs of the API:
+
+| Reason in the logs | What to check |
+|---|---|
+| `SMTPAuthenticationError 535` | `SMTP_USERNAME` and `SMTP_PASSWORD` |
+| `SMTPSenderRefused`, `SMTPDataError` | `EMAIL_FROM`, and the domain on the side of Mailjet |
+| `TimeoutError`, `ConnectionRefusedError`, `gaierror` | `SMTP_HOST`, `SMTP_PORT` and what the pod is allowed to reach |
+| `SSLCertVerificationError` | the host name, or a proxy in between |
+
+No line in the logs means that the e-mail left, or that the address has no account or has already received 3 links in the hour. Mailjet then tells what became of it.
+
+### When a member cannot receive the e-mail
+
+This command prints a link that works once, for one hour. Make sure that you are talking to the right person, then give it to them:
+
+```bash
+kubectl exec deploy/wdawt-api -- python -m src.entrypoints.cli create-password-link --username Alice
+```
 
 ## Bucket
 
@@ -145,7 +194,12 @@ Put nothing after the API, neither a later wave nor a `PostSync` hook: Argo CD w
 
 To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
 
-To go back from v0.2 to v0.1.0, there are two ways:
+To go back from v0.3 to v0.2.0, there are two ways:
+
+- **Keep the ideas, the bugs and the votes**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. While it runs, a deleted account leaves all its posts without a name, instead of only some of them.
+- **Undo the schema**: `alembic downgrade 81c1f0a62d3e`, with the v0.3 image. This deletes every post and vote, and forgets which addresses are confirmed.
+
+To go back from v0.2 to v0.1.0, there are two ways too:
 
 - **Keep the meals and the days**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. While it runs, changing the unit of a supplement does not erase its nutrition: check these values once v0.2 is back.
 - **Undo the schema**: `alembic downgrade db99139cc158`, with the v0.2 image. This deletes every food, meal and day.

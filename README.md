@@ -1,6 +1,6 @@
 # WDAWT – backend
 
-*What Drugs Are We Taking*. The name is a joke: the site is about **food supplements**. Users list the supplements they take, anyone can browse their programs, and the site warns them one week before they run out. They also build their meals and their diet days, and the site adds up what these bring.
+*What Drugs Are We Taking*. The name is a joke: the site is about **food supplements**. Users list the supplements they take, anyone can browse their programs, and the site warns them one week before they run out. They also build their meals and their diet days, and the site adds up what these bring. Members suggest ideas, report bugs and vote for those that matter to them.
 
 This repository contains the API. The front end lives in [its own repository](https://github.com/WDAWT/front).
 
@@ -12,10 +12,11 @@ You need Docker.
 docker compose up
 ```
 
-This builds the API from the branch you are on, starts it with PostgreSQL and the S3 storage, and prepares the tables and the bucket of the images.
+This builds the API from the branch you are on, starts it with PostgreSQL, the S3 storage and a mailbox, and prepares the tables and the bucket of the images.
 
 - API documentation, where you can try every route: <http://localhost:8000/docs>
 - Health: <http://localhost:8000/health/live> and <http://localhost:8000/health/ready>
+- Mailbox: <http://localhost:8025>. It catches every e-mail that the API sends, and forwards none.
 - Storage console: <http://localhost:9001/rustfs/console/>, with the `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` of `.env.example`
 
 To try the routes that require an account, create one with `POST /api/v1/auth/register`. Then click **Authorize** at the top of the page, and enter the same e-mail address and password. The access lasts 15 minutes.
@@ -25,6 +26,8 @@ To create an admin, leave `docker compose up` running and type this in another t
 ```bash
 docker compose exec api python -m src.entrypoints.cli create-admin --email admin@example.com --username Admin
 ```
+
+The links of the e-mails lead to the front end, which must run too. Without it, copy what follows `#token=` and send it to `POST /api/v1/auth/verify-email` or `POST /api/v1/auth/reset-password`.
 
 The restock reminders are created every day at 8:00, French time, for the users who turned them on in their profile. To see them right away, call `POST /api/v1/admin/jobs/restock-reminders` as an admin.
 
@@ -38,7 +41,7 @@ You also need [uv](https://docs.astral.sh/uv/). Keep the services in Docker and 
 
 ```bash
 cp .env.example .env
-docker compose up -d --wait postgres storage
+docker compose up -d --wait postgres storage mail
 uv sync
 uv run alembic upgrade head
 uv run python -m src.entrypoints.cli create-bucket # once
@@ -54,7 +57,7 @@ uv run ruff format --check . && uv run ruff check .
 uv run mypy
 uv run lint-imports
 uv run pytest tests/unit --cov=src/domain --cov-fail-under=80
-uv run pytest tests/integration # needs the services: docker compose up -d --wait postgres storage
+uv run pytest tests/integration # needs the services: docker compose up -d --wait postgres storage mail
 ```
 
 The integration tests create their own database next to yours, and delete it at the end.

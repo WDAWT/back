@@ -6,7 +6,7 @@ The backend follows a hexagonal architecture: business rules know nothing about 
         entrypoints                domain                 adapters
    (what triggers the app)     (business rules)     (technical details)
 
-   api, scheduler, cli  ──▶  services ──▶ ports  ◀──  sqlalchemy, s3, pillow, security
+   api, scheduler, cli  ──▶  services ──▶ ports  ◀──  sqlalchemy, s3, smtp, pillow, security
                                   │
                                   ▼
                                 model
@@ -44,7 +44,7 @@ Leaving the block without `commit`, because of an error or an oversight, saves n
 
 To change something, a use case first reads it with `lock`. A simultaneous change waits for the end of this transaction, then starts from its result, so neither overwrites the other. `lock` raises `NotFoundError` if the row does not exist, or not any more.
 
-To lock several rows, start with the user, then the supplement, the restock, the food, the meal and the diet day, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
+To lock several rows, start with the user, then the supplement, the restock, the food, the meal, the diet day, the feedback post and its votes, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
 
 Changing or deleting something that a meal or a day contains starts with the lock of its owner. Deleting a food also deletes its rows in the meals: without this lock, a meal saved at the same time could write them again.
 
@@ -78,6 +78,7 @@ The domain raises a subclass of `DomainError`. `src/entrypoints/api/errors.py` i
 | `ForbiddenError` | 403 |
 | `NotFoundError` | 404 |
 | `ConflictError` | 409 |
+| `TooManyRequestsError` | 429 |
 
 A more precise error inherits from one of these and only changes its `code`. Every error, including validation and unexpected ones, has the same body:
 
@@ -110,7 +111,7 @@ Logging out ends one session. Changing the password ends them all, and gives new
 
 A refresh token that was already used is refused, but the other sessions stay open. Two tabs can send the same token at the same time, and this must not log the user out everywhere. The front end should renew the tokens once and share them between its tabs.
 
-A failed login gives the same answer in the same time, whether the address has an account or not. Registering does say that an address is taken: hiding it would require sending e-mails.
+A failed login gives the same answer in the same time, whether the address has an account or not. Registering does say that an address is taken: hiding it would make everyone wait for an e-mail before their account works.
 
 A route says who can call it with the type of its parameters:
 
@@ -123,6 +124,33 @@ async def admins_only(admin: Admin, services: Services) -> ...: ...
 `CurrentUser` answers 401 without a valid token, and `Admin` 403 without the role. The rules that depend on the data, such as "only the owner can edit it", belong to the use cases.
 
 No route creates an admin: only the command `create-admin` does.
+
+## E-mails
+
+`Mailer` is the port, and `SmtpMailer` its only implementation, with the standard library. It works with any provider, so changing it only changes the variables described in [Deployment](deployment.md#e-mails). `src/adapters/smtp/messages.py` holds the texts, in French and in English, and the look.
+
+The request says in which `language` to write, because the front end knows it and the database does not.
+
+Sending can take several seconds, or fail. A route therefore gives the message to `BackgroundTasks`, which runs once the user has their answer. A failure only leaves a line in the logs: nothing is sent again, and the user asks for another link. Neither this line nor `repr(Email)` contains an address or a token.
+
+The site sends 100 e-mails a day at most, whatever happens: the free plan of the provider stops at 200. The links to confirm an address stop at 60, because anyone can cause them by creating accounts, so 40 always remain for the passwords. `DailyEmailRepository.add_one` checks and counts in a single statement, just before the commit: simultaneous requests cannot exceed the limit, and an e-mail is counted even if it then fails to leave.
+
+Locally and in the tests, Mailpit receives everything. Each test sends from an address of its own, which finds its messages.
+
+## Links received by e-mail
+
+`EmailLinkService` creates and uses the links to choose a new password and to confirm an address. Both kinds follow the same rules, described in [Database](database.md#email_links): they work once, for a short time, and an account receives a limited number of them.
+
+- **The token is in the fragment**, after `#`. Browsers do not send it to a server, so it appears in no log. The page reads it and sends it in the body of a request.
+- **Opening a link changes nothing.** The page asks for a click, because some antivirus programs open the links of the e-mails they check.
+- **Asking for a new password never says who has an account.** The answer leaves before the account is looked for, so its delay says nothing either. When the account has reached its limit, nothing happens and nothing says so.
+- **A wrong link always gives the same error**, `invalid_link`, whether it was used, canceled, too old or forged.
+
+Choosing a new password cancels the other links, logs out every device and sends a warning to the owner. It also confirms the address, since the link was received there. The front end then asks to log in.
+
+An address that nobody confirmed can be corrected, with the password. This cancels the links already sent, which a stranger may have received. Once confirmed, it cannot change any more. Nothing else depends on it: the front end only shows a reminder.
+
+The command `create-password-link` prints a link for a user who cannot receive the e-mail. Its token starts with `manual.`, which is part of what is hashed, and using it does not confirm the address: nobody proved it was right.
 
 ## Profiles
 
@@ -168,6 +196,24 @@ What a meal or a day refers to comes in the body of the request, so an unknown f
 
 A new day comes last. `PUT /users/me/diet-days/order` receives all the days in their new order, and refuses a list that misses one: it was made before another change. Creating a day locks its owner, so two days created together never get the same position.
 
+## Ideas and bugs
+
+Only members read and write them. What each one can do depends on the status:
+
+| | `pending` | `in_progress` | `done` | `declined` |
+|---|---|---|---|---|
+| Its author | edits, deletes | | | deletes |
+| Another member | votes | votes | | |
+| An admin | votes, changes the status, deletes | votes, changes the status, deletes | changes the status, deletes | changes the status, deletes |
+
+Once someone works on a post, its text is the only trace of what was asked, so its author cannot change it any more. Nobody rewrites the text of someone else, not even an admin. An admin can only add the reason why a post is declined, which disappears when the status changes.
+
+`FeedbackPost` holds these rules, and `FeedbackService` applies them once the post is locked. An admin who starts on it at the same moment therefore either finds it with its last change, or keeps it as it was: the change is refused with `feedback_locked`.
+
+Nobody votes for their own post. The votes are counted at each read. They stay when a post is done or declined, but do not change any more. A vote holds the post, so it cannot arrive after it was closed.
+
+Deleting an account deletes its `pending` and `declined` posts. The others stay without a name. `delete_all` locks everything that is about to go in the same order: two members who voted for each other can leave at the same time.
+
 ## Reminders and notifications
 
 Every day, APScheduler calls `ReminderService.run`, which goes through the supplements of the users who want to be warned. When one runs out in 7 days or less, a single transaction creates the notification and marks the restock entered last. If the server was down on the first of these days, the next run therefore catches up.
@@ -200,7 +246,7 @@ The storage adapter only uses standard S3 calls, so changing server only takes o
 ## Tests
 
 - `tests/unit`: domain rules and edge cases, with the in-memory implementations of `tests/fakes`. No network, no database.
-- `tests/integration`: each endpoint through the API, on real PostgreSQL and S3 services.
+- `tests/integration`: each endpoint through the API, on real PostgreSQL, S3 and SMTP services.
 
 Tests run in random order (`pytest-randomly`), so they cannot depend on each other. To replay an order, reuse the seed printed at the start: `uv run pytest --randomly-seed=<seed>`.
 
