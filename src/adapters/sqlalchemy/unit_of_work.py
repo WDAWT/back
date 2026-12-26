@@ -7,6 +7,7 @@ from src.adapters.sqlalchemy.diet_day_repository import SqlAlchemyDietDayReposit
 from src.adapters.sqlalchemy.email_link_repository import SqlAlchemyEmailLinkRepository
 from src.adapters.sqlalchemy.feedback_repository import SqlAlchemyFeedbackRepository
 from src.adapters.sqlalchemy.food_repository import SqlAlchemyFoodRepository
+from src.adapters.sqlalchemy.health_entry_repository import SqlAlchemyHealthEntryRepository
 from src.adapters.sqlalchemy.meal_repository import SqlAlchemyMealRepository
 from src.adapters.sqlalchemy.notification_repository import SqlAlchemyNotificationRepository
 from src.adapters.sqlalchemy.refresh_token_repository import SqlAlchemyRefreshTokenRepository
@@ -33,11 +34,16 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.email_links = SqlAlchemyEmailLinkRepository(self._session)
         self.daily_emails = SqlAlchemyDailyEmailRepository(self._session)
         self.feedback = SqlAlchemyFeedbackRepository(self._session)
+        self.health_entries = SqlAlchemyHealthEntryRepository(self._session)
         return self
 
     async def __aexit__(self, *error: object) -> None:
         # Closing a session rolls back everything that was not committed.
         await self._session.close()
+
+    async def snapshot(self) -> None:
+        # Without it, each query of a transaction sees what the others have saved in the meantime.
+        await self._session.connection(execution_options={"isolation_level": "REPEATABLE READ"})
 
     async def commit(self) -> None:
         await self._session.commit()

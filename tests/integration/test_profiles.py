@@ -60,6 +60,8 @@ async def test_what_everyone_sees_and_what_only_the_owner_sees(
         "email_verified": False,
         "roles": ["user"],
         "restock_reminders_enabled": True,
+        "health_frequency": "daily",
+        "health_shared": True,
         "created_at": edited.json()["created_at"],
     }
     assert [r.status_code for r in (edited, mine, page, public)] == [200, 200, 200, 200]
@@ -74,20 +76,23 @@ async def test_a_new_profile_has_no_image(client: httpx.AsyncClient) -> None:
     assert (public["avatar_url"], public["background_url"]) == (None, None)
     assert (mine["avatar_url"], mine["background_url"]) == (None, None)
     assert mine["restock_reminders_enabled"] is False
+    assert (mine["health_frequency"], mine["health_shared"]) == ("daily", True)
 
 
 @pytest.mark.parametrize(
-    ("body", "username", "reminders"),
+    ("body", "changed"),
     [
-        ({}, "Alice", False),
-        ({"username": " Élodie "}, "Élodie", False),
+        ({}, {}),
+        ({"username": " Élodie "}, {"username": "Élodie"}),
         # The username belongs to Alice: changing its case is not a conflict with herself.
-        ({"username": "aLICE"}, "aLICE", False),
-        ({"restock_reminders_enabled": True}, "Alice", True),
+        ({"username": "aLICE"}, {"username": "aLICE"}),
+        ({"restock_reminders_enabled": True}, {"restock_reminders_enabled": True}),
+        ({"health_frequency": "weekly"}, {"health_frequency": "weekly"}),
+        ({"health_shared": False}, {"health_shared": False}),
     ],
 )
 async def test_editing_a_profile_only_changes_what_is_sent(
-    client: httpx.AsyncClient, body: dict[str, object], username: str, reminders: bool
+    client: httpx.AsyncClient, body: dict[str, object], changed: dict[str, object]
 ) -> None:
     headers = bearer(await register(client))
     before = (await client.get(ME, headers=headers)).json()
@@ -95,7 +100,7 @@ async def test_editing_a_profile_only_changes_what_is_sent(
     edited = await client.patch(ME, json=body, headers=headers)
 
     assert edited.status_code == 200
-    assert edited.json() == before | {"username": username, "restock_reminders_enabled": reminders}
+    assert edited.json() == before | changed
     assert (await client.get(ME, headers=headers)).json() == edited.json()
 
 
@@ -108,6 +113,9 @@ async def test_editing_a_profile_only_changes_what_is_sent(
         ({"username": "Ali\0ce"}, 422, "validation_error"),
         ({"restock_reminders_enabled": None}, 422, "validation_error"),
         ({"restock_reminders_enabled": "maybe"}, 422, "validation_error"),
+        ({"health_frequency": "monthly"}, 422, "validation_error"),
+        ({"health_frequency": None}, 422, "validation_error"),
+        ({"health_shared": None}, 422, "validation_error"),
     ],
 )
 async def test_refused_changes(

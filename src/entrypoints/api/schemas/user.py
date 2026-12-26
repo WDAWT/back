@@ -10,9 +10,12 @@ from uuid import UUID
 
 from pydantic import MISSING, BaseModel, Field
 
-from src.domain.model.user import Profile, Role
+from src.domain.model.user import HealthFrequency, Profile, Role
 from src.domain.services.images import ImageService
 from src.entrypoints.api.schemas.base import RequestBody
+
+HEALTH_FREQUENCY = "Whether you fill in a health entry for each day or for each week"
+HEALTH_SHARED = "Whether the other members can read your health entries, all of them"
 
 
 class UserSummary(BaseModel):
@@ -72,6 +75,8 @@ class MyProfile(BaseModel):
     email_verified: bool = Field(description="Whether you used a link received at this address")
     roles: list[Role]
     restock_reminders_enabled: bool
+    health_frequency: HealthFrequency = Field(description=HEALTH_FREQUENCY)
+    health_shared: bool = Field(description=HEALTH_SHARED)
     created_at: datetime
     supplements_count: int
     meals_count: int
@@ -89,6 +94,8 @@ class MyProfile(BaseModel):
             email_verified=user.email_verified_at is not None,
             roles=sorted(user.roles),
             restock_reminders_enabled=user.restock_reminders_enabled,
+            health_frequency=user.health_frequency,
+            health_shared=user.health_shared,
             created_at=user.created_at,
             supplements_count=profile.supplements_count,
             meals_count=profile.meals_count,
@@ -104,4 +111,10 @@ class EditProfileRequest(RequestBody):
         default=MISSING,
         description="Whether to warn you one week before you run out of a supplement",
         examples=[True],
+    )
+    health_frequency: HealthFrequency | MISSING = Field(
+        default=MISSING, description=HEALTH_FREQUENCY
+    )
+    health_shared: bool | MISSING = Field(
+        default=MISSING, description=HEALTH_SHARED, examples=[False]
     )

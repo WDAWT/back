@@ -1,6 +1,8 @@
 """Rules on profiles: what a change touches, and what happens to the images."""
 
+from dataclasses import replace
 from datetime import timedelta
+from typing import Any
 from uuid import UUID, uuid4
 
 import pytest
@@ -8,7 +10,7 @@ import pytest
 from src.domain.exceptions import InvalidUsernameError, NotFoundError, UsernameTakenError
 from src.domain.model.feedback import FeedbackCategory, FeedbackStatus
 from src.domain.model.image import ImageSlot
-from src.domain.model.user import Profile, ProfileChanges, Role, User
+from src.domain.model.user import HealthFrequency, Profile, ProfileChanges, Role, User
 from src.domain.services.feedback import FeedbackService
 from src.domain.services.images import ImageService
 from src.domain.services.users import UserService
@@ -59,33 +61,31 @@ def saved(work: InMemoryUnitOfWork, clock: FakeClock, name: str) -> User:
 
 
 @pytest.mark.parametrize(
-    ("changes", "username", "reminders"),
+    ("changes", "saved"),
     [
-        ({}, "Alice", False),
-        ({"username": " Alicia "}, "Alicia", False),
-        ({"restock_reminders_enabled": True}, "Alice", True),
-        ({"username": "ALICE", "restock_reminders_enabled": True}, "ALICE", True),
+        ({}, {}),
+        ({"username": " Alicia "}, {"username": "Alicia"}),
+        ({"restock_reminders_enabled": True}, {"restock_reminders_enabled": True}),
+        ({"health_frequency": HealthFrequency.WEEKLY}, {"health_frequency": "weekly"}),
+        ({"health_shared": False}, {"health_shared": False}),
+        (
+            {"username": "ALICE", "restock_reminders_enabled": True},
+            {"username": "ALICE", "restock_reminders_enabled": True},
+        ),
     ],
-    ids=["nothing", "username", "reminders", "case of the username and reminders"],
+    ids=["nothing", "username", "reminders", "frequency", "sharing", "case of the username"],
 )
 async def test_only_the_given_fields_change(
     users: UserService,
     clock: FakeClock,
     alice: User,
     changes: ProfileChanges,
-    username: str,
-    reminders: bool,
+    saved: dict[str, Any],
 ) -> None:
     changed = await users.update(alice.id, **changes)
 
     assert await users.get(alice.id) == changed
-    assert (changed.username, changed.restock_reminders_enabled) == (username, reminders)
-    assert (changed.created_at, changed.updated_at) == (alice.created_at, clock.now())
-    assert (changed.email, changed.password_hash, changed.roles) == (
-        alice.email,
-        alice.password_hash,
-        alice.roles,
-    )
+    assert changed == replace(alice, **saved, updated_at=clock.now())
 
 
 @pytest.mark.parametrize(

@@ -6,6 +6,7 @@ from src.domain.ports.diet_day_repository import DietDayRepository
 from src.domain.ports.email_link_repository import EmailLinkRepository
 from src.domain.ports.feedback_repository import FeedbackRepository
 from src.domain.ports.food_repository import FoodRepository
+from src.domain.ports.health_entry_repository import HealthEntryRepository
 from src.domain.ports.meal_repository import MealRepository
 from src.domain.ports.notification_repository import NotificationRepository
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
@@ -36,12 +37,21 @@ class UnitOfWork(ABC):
     email_links: EmailLinkRepository
     daily_emails: DailyEmailRepository
     feedback: FeedbackRepository
+    health_entries: HealthEntryRepository
 
     @abstractmethod
     async def __aenter__(self) -> Self: ...
 
     @abstractmethod
     async def __aexit__(self, *error: object) -> None: ...
+
+    @abstractmethod
+    async def snapshot(self) -> None:
+        """Everything read from here on is as it was at one same moment.
+
+        For a use case that reads something and the right to read it. Call it before reading
+        anything, and change nothing afterwards.
+        """
 
     @abstractmethod
     async def commit(self) -> None: ...

@@ -20,6 +20,7 @@ from src.adapters.sqlalchemy.models import (
     FeedbackPostRow,
     FeedbackVoteRow,
     FoodRow,
+    HealthEntryRow,
     MealFoodRow,
     MealRow,
     MealSupplementRow,
@@ -201,6 +202,24 @@ def vote(**changes: object) -> FeedbackVoteRow:
     return FeedbackVoteRow(**values | changes)
 
 
+def health_entry(**changes: object) -> HealthEntryRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "owner_id": ALICE,
+        "period": "day",
+        "starts_on": date(2027, 1, 1),
+        "sleep_minutes": 440,
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return HealthEntryRow(**values | changes)
+
+
+SCORES = ("sleep_quality", "digestion_quality", "stress_level", "pain_level", "fatigue_level")
+# January 1, 2027 is a Friday.
+MONDAY = date(2027, 1, 4)
+
+
 @pytest.fixture
 async def session(container: Container) -> AsyncIterator[AsyncSession]:
     """Contains Alice, her magnesium, her skyr, her breakfast and her day, and an idea of nobody.
@@ -254,6 +273,15 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         post(status="declined"),
         post(status="declined", decline_reason="Not the purpose of the site."),
         vote(),
+        user(health_frequency="weekly", health_shared=False),
+        health_entry(),
+        health_entry(period="week", starts_on=MONDAY),
+        health_entry(sleep_minutes=0, sleep_quality=0, digestion_quality=0, stress_level=0),
+        health_entry(sleep_minutes=1440, pain_level=10, fatigue_level=10),
+        health_entry(sleep_minutes=None, has_soreness=False),
+        health_entry(sleep_minutes=None, notes="Tired"),
+        health_entry(has_soreness=True),
+        health_entry(has_soreness=True, soreness_areas="Legs"),
     ],
 )
 async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
@@ -318,6 +346,27 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (post(status="done", decline_reason="Too late."), "ck_feedback_posts_decline_reason"),
         (vote(post_id=uuid4()), "fk_feedback_votes_post_id_feedback_posts"),
         (vote(user_id=uuid4()), "fk_feedback_votes_user_id_users"),
+        (user(health_frequency="monthly"), "ck_users_health_frequency"),
+        (health_entry(owner_id=uuid4()), "fk_health_entries_owner_id_users"),
+        (health_entry(period="month"), "ck_health_entries_period"),
+        (health_entry(period="week"), "ck_health_entries_week_starts_on_monday"),
+        (health_entry(sleep_minutes=-1), "ck_health_entries_sleep_minutes"),
+        (health_entry(sleep_minutes=1441), "ck_health_entries_sleep_minutes"),
+        *(
+            (health_entry(**{name: score}), "ck_health_entries_scores")
+            for name in SCORES
+            for score in (-1, 11)
+        ),
+        # The wrong one is not hidden by another one.
+        (health_entry(pain_level=11, stress_level=5), "ck_health_entries_scores"),
+        (health_entry(soreness_areas="Legs"), "ck_health_entries_soreness_areas"),
+        (
+            health_entry(soreness_areas="Legs", has_soreness=False),
+            "ck_health_entries_soreness_areas",
+        ),
+        (health_entry(has_soreness=True, soreness_areas=""), "ck_health_entries_texts_not_empty"),
+        (health_entry(notes=""), "ck_health_entries_texts_not_empty"),
+        (health_entry(sleep_minutes=None), "ck_health_entries_not_empty"),
     ],
 )
 async def test_refuses_an_invalid_row(session: AsyncSession, row: Base, constraint: str) -> None:
@@ -350,6 +399,28 @@ async def test_nobody_votes_twice_for_the_same_post(session: AsyncSession) -> No
         await session.flush()
 
 
+async def test_one_health_entry_for_each_day_and_each_week(session: AsyncSession) -> None:
+    session.add_all([health_entry(starts_on=MONDAY), health_entry(starts_on=date(2027, 1, 5))])
+    # The week does not take the place of its first day.
+    session.add(health_entry(starts_on=MONDAY, period="week"))
+    await session.flush()
+    session.add(health_entry(starts_on=MONDAY))
+
+    with pytest.raises(IntegrityError, match="uq_health_entries_owner_id_starts_on_period"):
+        await session.flush()
+
+
+async def test_the_previous_version_still_creates_accounts(session: AsyncSession) -> None:
+    """During a deployment, it writes its own columns only."""
+    session.add(user(id=UUID(int=8)))
+    await session.flush()
+    session.expunge_all()
+
+    created = await session.get_one(UserRow, UUID(int=8))
+
+    assert (created.health_frequency, created.health_shared) == ("daily", True)
+
+
 async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSession) -> None:
     outlive_accounts = {"daily_emails", "feedback_posts"}
 
@@ -374,7 +445,7 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
         [
             *(token(), restock(), notification(supplement_id=MAGNESIUM), notification()),
             *(meal_food(), meal_supplement(), diet_day_meal(), diet_day_meal(meal_time=time(20))),
-            *(email_link(), vote()),
+            *(email_link(), vote(), health_entry()),
         ]
     )
     await session.flush()

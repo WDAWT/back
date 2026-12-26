@@ -21,6 +21,13 @@ class Role(StrEnum):
     ADMIN = "admin"
 
 
+class HealthFrequency(StrEnum):
+    """How often a member fills in a health entry."""
+
+    DAILY = "daily"
+    WEEKLY = "weekly"
+
+
 @dataclass(frozen=True)
 class User:
     id: UUID
@@ -34,6 +41,9 @@ class User:
     avatar_key: str | None = None
     background_key: str | None = None
     restock_reminders_enabled: bool = False
+    health_frequency: HealthFrequency = HealthFrequency.DAILY
+    # For all the health entries, past and future: none has a visibility of its own.
+    health_shared: bool = True
     # Empty until the owner uses a link received at this address.
     email_verified_at: datetime | None = None
 
@@ -53,6 +63,8 @@ class ProfileChanges(TypedDict, total=False):
 
     username: str
     restock_reminders_enabled: bool
+    health_frequency: HealthFrequency
+    health_shared: bool
 
 
 def clean_email(value: str) -> str:
