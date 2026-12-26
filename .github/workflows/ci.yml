@@ -66,7 +66,7 @@ jobs:
           version: 0.14.0
       - run: uv sync --locked
       - name: Start the services
-        run: docker compose up --detach --wait postgres storage
+        run: docker compose up --detach --wait postgres storage mail
       - run: uv run pytest tests/integration
       - name: Show the logs of the services
         if: failure()

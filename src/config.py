@@ -27,6 +27,15 @@ class Settings(BaseSettings):
     s3_access_key_id: SecretStr
     s3_secret_access_key: SecretStr
 
+    # The front end, where the links of the e-mails lead.
+    site_url: AnyHttpUrl
+    smtp_host: str = Field(min_length=1)
+    smtp_port: int = Field(default=587, ge=1, le=65535)
+    smtp_security: Literal["starttls", "tls", "none"] = "starttls"
+    smtp_username: SecretStr = Field(min_length=1)
+    smtp_password: SecretStr = Field(min_length=1)
+    email_from: str = Field(pattern=r"^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$")
+
     # In France.
     restock_reminders_hour: int = Field(default=8, ge=0, le=23)
 
@@ -49,6 +58,15 @@ class Settings(BaseSettings):
         secret = self.jwt_secret.get_secret_value()
         if self.app_env == "prod" and secret.startswith(LOCAL_SECRET_PREFIX):
             raise ValueError("JWT_SECRET still has the public value of .env.example")
+        return self
+
+    @model_validator(mode="after")
+    def protect_links_in_prod(self) -> Settings:
+        # A link opens an account: nobody on the way may read it.
+        if self.app_env == "prod" and self.site_url.scheme != "https":
+            raise ValueError("SITE_URL must start with https:// in prod")
+        if self.app_env == "prod" and self.smtp_security == "none":
+            raise ValueError("SMTP_SECURITY cannot be none in prod")
         return self
 
 

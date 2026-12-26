@@ -13,6 +13,11 @@ VALID_ENV = {
     "S3_BUCKET": "test",
     "S3_ACCESS_KEY_ID": "access-key",
     "S3_SECRET_ACCESS_KEY": "s3-password",
+    "SITE_URL": "https://front.example",
+    "SMTP_HOST": "smtp.example",
+    "SMTP_USERNAME": "smtp-user",
+    "SMTP_PASSWORD": "smtp-password",
+    "EMAIL_FROM": "no-reply@front.example",
 }
 
 
