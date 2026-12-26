@@ -6,6 +6,7 @@ from typing import Unpack
 from uuid import UUID
 
 from src.domain.exceptions import NotFoundError
+from src.domain.model.feedback import AUTHOR_DELETES
 from src.domain.model.image import ImageSlot, user_prefix
 from src.domain.model.page import Page
 from src.domain.model.user import Profile, ProfileChanges, User, clean_username
@@ -79,12 +80,17 @@ class UserService:
         await self._images.discard(before.background_key)
 
     async def delete(self, user_id: UUID) -> None:
-        """Deletes the account, everything that depends on it, and its images."""
+        """Deletes the account, everything that depends on it, and its images.
+
+        Only the ideas and the bugs that an admin has taken up stay.
+        """
         async with self._unit_of_work() as work:
             await work.users.lock(user_id)
             # The sessions first. If one is being renewed at the same time, the two requests would
             # otherwise wait for each other, and the database would cancel one of them.
             await work.refresh_tokens.revoke_all(user_id, self._clock.now())
+            # The others stay without a name: someone works on them, or has.
+            await work.feedback.delete_all(user_id, AUTHOR_DELETES)
             await work.users.delete(user_id)
             await self._images.delete_all(user_prefix(user_id))
             await work.commit()

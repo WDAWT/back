@@ -150,6 +150,20 @@ class EmailVerifiedError(ConflictError):
         super().__init__("This e-mail address is already confirmed.")
 
 
+class FeedbackLockedError(ConflictError):
+    code = "feedback_locked"
+
+    def __init__(self) -> None:
+        super().__init__("An admin has taken up this post: it cannot change any more.")
+
+
+class VotesClosedError(ConflictError):
+    code = "votes_closed"
+
+    def __init__(self) -> None:
+        super().__init__("The votes are closed: this post is done, or declined.")
+
+
 class DoseUnitInUseError(ConflictError):
     code = "dose_unit_in_use"
 

@@ -6,8 +6,10 @@ from uuid import UUID, uuid4
 import pytest
 
 from src.domain.exceptions import InvalidUsernameError, NotFoundError, UsernameTakenError
+from src.domain.model.feedback import FeedbackCategory, FeedbackStatus
 from src.domain.model.image import ImageSlot
 from src.domain.model.user import Profile, ProfileChanges, Role, User
+from src.domain.services.feedback import FeedbackService
 from src.domain.services.images import ImageService
 from src.domain.services.users import UserService
 from tests.fakes.clock import FakeClock
@@ -155,6 +157,28 @@ async def test_deleting_an_account_deletes_all_its_images(
 
     assert set(work.saved_users) == {bob.id}
     assert set(storage.images) == {kept}
+
+
+async def test_a_deleted_account_leaves_the_posts_that_were_taken_up(
+    users: UserService, work: InMemoryUnitOfWork, clock: FakeClock, alice: User
+) -> None:
+    bob = saved(work, clock, "Bob")
+    feedback = FeedbackService(lambda: work, clock)
+    posts = {}
+    for author in (alice, bob):
+        for status in FeedbackStatus:
+            view = await feedback.create(
+                author, category=FeedbackCategory.IDEA, title=status, description="d"
+            )
+            await feedback.set_status(bob, view.post.id, status, None)
+            posts[author.username, status] = view.post.id
+
+    await users.delete(alice.id)
+
+    left = {posts["Alice", status] for status in (FeedbackStatus.IN_PROGRESS, FeedbackStatus.DONE)}
+    assert {post.id for post in work.saved_posts.values() if post.author_id is None} == left
+    of_bob = {posts["Bob", status] for status in FeedbackStatus}
+    assert work.saved_posts.keys() == left | of_bob
 
 
 async def test_an_account_stays_whole_if_its_images_cannot_be_deleted(

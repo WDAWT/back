@@ -1,6 +1,6 @@
 """A database in memory, with the same promises as the real one."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
 from typing import Self
@@ -9,6 +9,14 @@ from uuid import UUID
 from src.domain.exceptions import EmailTakenError, NotFoundError, UsernameTakenError
 from src.domain.model.diet_day import DayMeal, DietDay, in_order
 from src.domain.model.email_link import EmailLink, LinkPurpose
+from src.domain.model.feedback import (
+    FeedbackCategory,
+    FeedbackFilter,
+    FeedbackPost,
+    FeedbackSort,
+    FeedbackStatus,
+    FeedbackView,
+)
 from src.domain.model.food import Food
 from src.domain.model.meal import Meal, MealFood, MealSupplement
 from src.domain.model.notification import Notification
@@ -20,6 +28,7 @@ from src.domain.model.user import Profile, User
 from src.domain.ports.daily_email_repository import DailyEmailRepository
 from src.domain.ports.diet_day_repository import DietDayRepository
 from src.domain.ports.email_link_repository import EmailLinkRepository
+from src.domain.ports.feedback_repository import FeedbackRepository
 from src.domain.ports.food_repository import FoodRepository
 from src.domain.ports.meal_repository import MealRepository
 from src.domain.ports.notification_repository import NotificationRepository
@@ -37,8 +46,10 @@ class InMemoryUserRepository(UserRepository):
         supplements: dict[UUID, Supplement],
         meals: dict[UUID, Meal],
         diet_days: dict[UUID, DietDay],
+        posts: dict[UUID, FeedbackPost],
     ) -> None:
         self._users = users
+        self._posts = posts
         self._owned = supplements, meals, diet_days
 
     async def get(self, user_id: UUID) -> User | None:
@@ -86,6 +97,9 @@ class InMemoryUserRepository(UserRepository):
 
     async def delete(self, user_id: UUID) -> None:
         self._users.pop(user_id, None)
+        for post in list(self._posts.values()):
+            if post.author_id == user_id:
+                self._posts[post.id] = replace(post, author_id=None)
 
 
 class InMemoryRefreshTokenRepository(RefreshTokenRepository):
@@ -453,6 +467,83 @@ class InMemoryDailyEmailRepository(DailyEmailRepository):
         return True
 
 
+class InMemoryFeedbackRepository(FeedbackRepository):
+    def __init__(
+        self,
+        posts: dict[UUID, FeedbackPost],
+        votes: set[tuple[UUID, UUID]],
+        users: dict[UUID, User],
+    ) -> None:
+        self._posts, self._votes, self._users = posts, votes, users
+
+    async def lock(self, post_id: UUID) -> FeedbackPost:
+        if post_id not in self._posts:
+            raise NotFoundError("Post not found")
+        return self._posts[post_id]
+
+    async def hold(self, post_ids: Collection[UUID]) -> list[FeedbackPost]:
+        return [post for post in self._posts.values() if post.id in post_ids]
+
+    async def view(self, post_id: UUID, viewer_id: UUID) -> FeedbackView | None:
+        post = self._posts.get(post_id)
+        return None if post is None else self._seen(post, viewer_id)
+
+    async def page(
+        self,
+        viewer_id: UUID,
+        chosen: FeedbackFilter,
+        sort: FeedbackSort,
+        limit: int,
+        offset: int,
+    ) -> Page[FeedbackView]:
+        views = [
+            self._seen(post, viewer_id)
+            for post in self._posts.values()
+            if chosen.category in (None, post.category)
+            and chosen.status in (None, post.status)
+            and chosen.author_id in (None, post.author_id)
+        ]
+        views.sort(key=lambda view: view.post.created_at, reverse=True)
+        if sort is FeedbackSort.VOTES:
+            views.sort(key=lambda view: view.votes, reverse=True)
+        return Page(views[offset : offset + limit], len(views))
+
+    async def count_by_category(self) -> Mapping[FeedbackCategory, int]:
+        return {
+            category: sum(post.category is category for post in self._posts.values())
+            for category in FeedbackCategory
+        }
+
+    async def add(self, post: FeedbackPost) -> None:
+        self._posts[post.id] = post
+
+    async def update(self, post: FeedbackPost) -> None:
+        self._posts[post.id] = post
+
+    async def delete(self, post_id: UUID) -> None:
+        self._posts.pop(post_id, None)
+        self._votes -= {vote for vote in self._votes if vote[0] == post_id}
+
+    async def delete_all(self, author_id: UUID, statuses: Collection[FeedbackStatus]) -> None:
+        for post in list(self._posts.values()):
+            if post.author_id == author_id and post.status in statuses:
+                await self.delete(post.id)
+
+    async def add_vote(self, post_id: UUID, user_id: UUID, now: datetime) -> None:
+        self._votes.add((post_id, user_id))
+
+    async def remove_vote(self, post_id: UUID, user_id: UUID) -> None:
+        self._votes.discard((post_id, user_id))
+
+    def _seen(self, post: FeedbackPost, viewer_id: UUID) -> FeedbackView:
+        return FeedbackView(
+            post=post,
+            author=None if post.author_id is None else self._users[post.author_id],
+            votes=sum(post_id == post.id for post_id, _ in self._votes),
+            voted=(post.id, viewer_id) in self._votes,
+        )
+
+
 class InMemoryUnitOfWork(UnitOfWork):
     """Forgets everything that is not committed."""
 
@@ -468,16 +559,25 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_links: dict[str, EmailLink] = {}
         self.saved_revoked_links: set[str] = set()
         self.saved_daily_emails: dict[date, int] = {}
+        self.saved_posts: dict[UUID, FeedbackPost] = {}
+        # The post, then the voter.
+        self.saved_votes: set[tuple[UUID, UUID]] = set()
 
     async def __aenter__(self) -> Self:
         self._users, self._tokens = dict(self.saved_users), dict(self.saved_tokens)
+        self._posts, self._votes = dict(self.saved_posts), set(self.saved_votes)
+        self.feedback = InMemoryFeedbackRepository(self._posts, self._votes, self._users)
         self._supplements = dict(self.saved_supplements)
         self._restocks = dict(self.saved_restocks)
         self._notifications = dict(self.saved_notifications)
         self._foods = dict(self.saved_foods)
         self._meals, self._diet_days = dict(self.saved_meals), dict(self.saved_diet_days)
         self.users = InMemoryUserRepository(
-            self._users, self._supplements, self._meals, self._diet_days
+            self._users,
+            self._supplements,
+            self._meals,
+            self._diet_days,
+            self._posts,
         )
         self.refresh_tokens = InMemoryRefreshTokenRepository(self._tokens)
         self.supplements = InMemorySupplementRepository(
@@ -506,3 +606,4 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_meals, self.saved_diet_days = self._meals, self._diet_days
         self.saved_links, self.saved_revoked_links = self._links, self._revoked
         self.saved_daily_emails = self._daily_emails
+        self.saved_posts, self.saved_votes = self._posts, self._votes
