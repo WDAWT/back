@@ -6,7 +6,12 @@ from datetime import date, datetime
 from typing import Self
 from uuid import UUID
 
-from src.domain.exceptions import EmailTakenError, NotFoundError, UsernameTakenError
+from src.domain.exceptions import (
+    EmailTakenError,
+    HealthEntryExistsError,
+    NotFoundError,
+    UsernameTakenError,
+)
 from src.domain.model.diet_day import DayMeal, DietDay, in_order
 from src.domain.model.email_link import EmailLink, LinkPurpose
 from src.domain.model.feedback import (
@@ -18,6 +23,7 @@ from src.domain.model.feedback import (
     FeedbackView,
 )
 from src.domain.model.food import Food
+from src.domain.model.health_entry import HealthEntry, HealthPeriod
 from src.domain.model.meal import Meal, MealFood, MealSupplement
 from src.domain.model.notification import Notification
 from src.domain.model.page import Page
@@ -30,6 +36,7 @@ from src.domain.ports.diet_day_repository import DietDayRepository
 from src.domain.ports.email_link_repository import EmailLinkRepository
 from src.domain.ports.feedback_repository import FeedbackRepository
 from src.domain.ports.food_repository import FoodRepository
+from src.domain.ports.health_entry_repository import HealthEntryRepository
 from src.domain.ports.meal_repository import MealRepository
 from src.domain.ports.notification_repository import NotificationRepository
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
@@ -370,6 +377,44 @@ class InMemoryMealRepository(MealRepository):
         )
 
 
+class InMemoryHealthEntryRepository(HealthEntryRepository):
+    def __init__(self, entries: dict[UUID, HealthEntry]) -> None:
+        self._entries = entries
+
+    async def get(self, entry_id: UUID) -> HealthEntry | None:
+        return self._entries.get(entry_id)
+
+    async def lock(self, entry_id: UUID) -> HealthEntry:
+        if entry_id not in self._entries:
+            raise NotFoundError("Health entry not found")
+        return self._entries[entry_id]
+
+    async def page(self, owner_id: UUID, limit: int, offset: int) -> Page[HealthEntry]:
+        own = [entry for entry in self._entries.values() if entry.owner_id == owner_id]
+        own.sort(key=lambda entry: (entry.starts_on, entry.period), reverse=True)
+        return Page(own[offset : offset + limit], len(own))
+
+    async def starting_on(
+        self, owner_id: UUID, period: HealthPeriod, days: Collection[date]
+    ) -> list[HealthEntry]:
+        return [
+            entry
+            for entry in self._entries.values()
+            if entry.owner_id == owner_id and entry.period is period and entry.starts_on in days
+        ]
+
+    async def add(self, entry: HealthEntry) -> None:
+        if await self.starting_on(entry.owner_id, entry.period, [entry.starts_on]):
+            raise HealthEntryExistsError
+        self._entries[entry.id] = entry
+
+    async def update(self, entry: HealthEntry) -> None:
+        self._entries[entry.id] = entry
+
+    async def delete(self, entry_id: UUID) -> None:
+        self._entries.pop(entry_id, None)
+
+
 class InMemoryDietDayRepository(DietDayRepository):
     """Reads the meals as they are now, like the real one."""
 
@@ -566,6 +611,7 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_revoked_links: set[str] = set()
         self.saved_daily_emails: dict[date, int] = {}
         self.saved_posts: dict[UUID, FeedbackPost] = {}
+        self.saved_health_entries: dict[UUID, HealthEntry] = {}
         # The post, then the voter.
         self.saved_votes: set[tuple[UUID, UUID]] = set()
 
@@ -598,11 +644,15 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.diet_days = InMemoryDietDayRepository(self._diet_days, meals)
         self._links, self._revoked = dict(self.saved_links), set(self.saved_revoked_links)
         self.email_links = InMemoryEmailLinkRepository(self._links, self._revoked)
+        self._health_entries = dict(self.saved_health_entries)
+        self.health_entries = InMemoryHealthEntryRepository(self._health_entries)
         self._daily_emails = dict(self.saved_daily_emails)
         self.daily_emails = InMemoryDailyEmailRepository(self._daily_emails)
         return self
 
     async def __aexit__(self, *error: object) -> None: ...
+
+    async def snapshot(self) -> None: ...  # `__aenter__` copies everything already.
 
     async def commit(self) -> None:
         self.saved_users, self.saved_tokens = self._users, self._tokens
@@ -613,4 +663,5 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_meals, self.saved_diet_days = self._meals, self._diet_days
         self.saved_links, self.saved_revoked_links = self._links, self._revoked
         self.saved_daily_emails = self._daily_emails
+        self.saved_health_entries = self._health_entries
         self.saved_posts, self.saved_votes = self._posts, self._votes

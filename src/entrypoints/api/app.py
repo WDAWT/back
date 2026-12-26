@@ -13,6 +13,7 @@ from src.entrypoints.api.routers import (
     feedback,
     foods,
     health,
+    health_entries,
     meals,
     notifications,
     restocks,
@@ -38,8 +39,8 @@ def create_app(container: Container) -> FastAPI:
     app = FastAPI(
         title="WDAWT",
         description=(
-            "What Drugs Are We Taking: share and track the food supplements you take, and the meals"
-            " you take them with."
+            "What Drugs Are We Taking: share and track the food supplements you take, the meals you"
+            " take them with, and how you feel."
         ),
         version=settings.app_version,
         lifespan=lifespan,
@@ -66,6 +67,7 @@ def create_app(container: Container) -> FastAPI:
     api.include_router(meals.router)
     api.include_router(diet_days.router)
     api.include_router(feedback.router)
+    api.include_router(health_entries.router)
     api.include_router(notifications.router)
     api.include_router(admin.router)
     app.include_router(api)

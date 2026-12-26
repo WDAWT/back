@@ -20,7 +20,7 @@ from src.domain.exceptions import (
     WrongPasswordError,
 )
 from src.domain.model.token import Tokens
-from src.domain.model.user import Role, User
+from src.domain.model.user import HealthFrequency, Role, User
 from src.domain.services.auth import AuthService
 from tests.fakes.clock import FakeClock
 from tests.fakes.password_hasher import FakePasswordHasher
@@ -65,6 +65,7 @@ async def test_registering_creates_a_simple_user_who_is_logged_in(
     assert user.password_hash == f"hash of {PASSWORD}"
     assert user.created_at == user.updated_at == clock.now()
     assert not user.restock_reminders_enabled
+    assert (user.health_frequency, user.health_shared) == (HealthFrequency.DAILY, True)
 
 
 async def test_the_command_line_creates_an_admin(auth: AuthService) -> None:

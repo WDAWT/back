@@ -16,6 +16,7 @@ from src.domain.services.diet_days import DietDayService
 from src.domain.services.email_links import EmailLinkService
 from src.domain.services.feedback import FeedbackService
 from src.domain.services.foods import FoodService
+from src.domain.services.health_entries import HealthEntryService
 from src.domain.services.images import ImageService
 from src.domain.services.meals import MealService
 from src.domain.services.notifications import NotificationService
@@ -40,6 +41,7 @@ class Container:
     meals: MealService
     diet_days: DietDayService
     feedback: FeedbackService
+    health_entries: HealthEntryService
     notifications: NotificationService
     reminders: ReminderService
 
@@ -82,6 +84,7 @@ def build_container(settings: Settings) -> Container:
         meals=MealService(database.unit_of_work, clock),
         diet_days=DietDayService(database.unit_of_work, clock),
         feedback=FeedbackService(unit_of_work=database.unit_of_work, clock=clock),
+        health_entries=HealthEntryService(unit_of_work=database.unit_of_work, clock=clock),
         notifications=NotificationService(database.unit_of_work, clock),
         reminders=ReminderService(database.unit_of_work, clock),
     )

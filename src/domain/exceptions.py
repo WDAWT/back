@@ -81,6 +81,20 @@ class RepeatedMealError(InvalidInputError):
         super().__init__("The same meal is there twice at the same time.")
 
 
+class EmptyHealthEntryError(InvalidInputError):
+    code = "empty_health_entry"
+
+    def __init__(self) -> None:
+        super().__init__("A health entry needs at least one answer.")
+
+
+class HealthPeriodClosedError(InvalidInputError):
+    code = "health_period_closed"
+
+    def __init__(self) -> None:
+        super().__init__("This day or this week cannot be filled in, or not any more.")
+
+
 class FuturePurchaseError(InvalidInputError):
     code = "future_purchase"
 
@@ -119,6 +133,13 @@ class InvalidRefreshTokenError(AuthenticationError):
 
 class ForbiddenError(DomainError):
     code = "forbidden"
+
+
+class HealthPrivateError(ForbiddenError):
+    code = "health_private"
+
+    def __init__(self) -> None:
+        super().__init__("This member keeps their health entries private.")
 
 
 class NotFoundError(DomainError):
@@ -162,6 +183,13 @@ class VotesClosedError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("The votes are closed: this post is done, or declined.")
+
+
+class HealthEntryExistsError(ConflictError):
+    code = "health_entry_exists"
+
+    def __init__(self) -> None:
+        super().__init__("You have already filled in this day or this week.")
 
 
 class DoseUnitInUseError(ConflictError):
