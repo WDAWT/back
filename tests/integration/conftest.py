@@ -1,4 +1,5 @@
 from collections.abc import AsyncIterator, Iterator
+from uuid import uuid4
 
 import httpx
 import pytest
@@ -11,6 +12,7 @@ from src.entrypoints.cli import __main__ as cli
 from tests.integration.helpers import (
     PASSWORD,
     Headers,
+    Mailbox,
     alembic_config,
     api_client,
     bearer,
@@ -61,12 +63,16 @@ def bucket(settings: Settings) -> Iterator[str]:
 @pytest.fixture
 async def container(settings: Settings, database_url: str, bucket: str) -> AsyncIterator[Container]:
     """The real dependencies. Every row written during the test is deleted after it."""
-    settings = settings.model_copy(update={"s3_bucket": bucket})
+    # An address of its own, so that each test finds its e-mails among those of the developer.
+    sender = f"{uuid4().hex}@wdawt.example"
+    settings = settings.model_copy(update={"s3_bucket": bucket, "email_from": sender})
     container = build_container(with_database(settings, database_url))
     yield container
+    await Mailbox(container.settings).empty()
     async with container.database.engine.begin() as connection:
-        # Every other table depends on this one.
-        await connection.execute(text("DELETE FROM users"))
+        # Every other table depends on the first one.
+        for table in ("users", "feedback_posts", "daily_emails"):
+            await connection.execute(text(f"DELETE FROM {table}"))  # noqa: S608
     await container.database.close()
 
 
@@ -74,6 +80,11 @@ async def container(settings: Settings, database_url: str, bucket: str) -> Async
 async def client(container: Container) -> AsyncIterator[httpx.AsyncClient]:
     async with api_client(container) as client:
         yield client
+
+
+@pytest.fixture
+def mailbox(container: Container) -> Mailbox:
+    return Mailbox(container.settings)
 
 
 @pytest.fixture

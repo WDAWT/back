@@ -35,6 +35,15 @@ class WrongPasswordError(InvalidInputError):
     code = "wrong_password"
 
 
+class InvalidLinkError(InvalidInputError):
+    """Never says why, so as not to tell a forged link from an old one."""
+
+    code = "invalid_link"
+
+    def __init__(self) -> None:
+        super().__init__("This link was already used, or is too old.")
+
+
 class InvalidDoseError(InvalidInputError):
     code = "invalid_dose"
 
@@ -134,6 +143,27 @@ class UsernameTakenError(ConflictError):
         super().__init__("This username is already used.")
 
 
+class EmailVerifiedError(ConflictError):
+    code = "email_verified"
+
+    def __init__(self) -> None:
+        super().__init__("This e-mail address is already confirmed.")
+
+
+class FeedbackLockedError(ConflictError):
+    code = "feedback_locked"
+
+    def __init__(self) -> None:
+        super().__init__("An admin has taken up this post: it cannot change any more.")
+
+
+class VotesClosedError(ConflictError):
+    code = "votes_closed"
+
+    def __init__(self) -> None:
+        super().__init__("The votes are closed: this post is done, or declined.")
+
+
 class DoseUnitInUseError(ConflictError):
     code = "dose_unit_in_use"
 
@@ -148,3 +178,23 @@ class FoodUnitInUseError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("The unit cannot change any more: the meals are counted in it.")
+
+
+class TooManyRequestsError(DomainError):
+    code = "too_many_requests"
+
+
+class TooManyLinksError(TooManyRequestsError):
+    code = "too_many_links"
+
+    def __init__(self) -> None:
+        super().__init__("This account has received enough links for now. Try again later.")
+
+
+class EmailQuotaReachedError(TooManyRequestsError):
+    """Concerns the whole site, not the one who asks."""
+
+    code = "email_quota_reached"
+
+    def __init__(self) -> None:
+        super().__init__("The site cannot send any more e-mails today. Try again tomorrow.")

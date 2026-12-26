@@ -2,7 +2,7 @@
 
 Backend of WDAWT, a site to share and track food supplements, meals and diet days. The name is a joke: in the code, the word is always `supplement`, never `drug`.
 
-At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.2`).
+At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.3`).
 
 ## Who does what
 
@@ -27,10 +27,10 @@ The repository is public: never commit a real secret. When an access or a tool i
 
 See `docs/architecture.md`. In short:
 
-- The domain is pure Python. Token, hashing, clock, storage and repository code sits behind ports, implemented in `src/adapters`.
+- The domain is pure Python. Token, hashing, clock, storage, e-mail and repository code sits behind ports, implemented in `src/adapters`.
 - One Unit of Work: one transaction per use case.
 - Tables only change through Alembic migrations, run by a separate command, never at startup.
-- `dev` and `prod` are both deployed with real PostgreSQL and storage. In-memory fakes are for tests only.
+- `dev` and `prod` are both deployed with real PostgreSQL, storage and SMTP server. In-memory fakes are for tests only.
 - Configuration is validated at startup. No secret has a default value or appears in the logs.
 - One handler translates domain errors into HTTP responses. Routes do not catch them.
 - The database stores image keys, not URLs. An old image is deleted only after the new one is saved.
@@ -68,7 +68,7 @@ In the workflows, reference every action by its full commit SHA and every tool i
 - `docker compose up` is always enough to run the current branch: this is how the maintainer tests a feature. When a lot needs one more step, such as a migration or a bucket, add it as a service. Every new variable gets a working local value in `.env.example`.
 - Tests pass in any order. Coverage of `src/domain` stays above 80%, and the CI blocks below.
 - The description of a pull request explains what changes, how to test it by hand and what was checked. It contains `Closes #N` for each finished issue. It also lists what to do before merging, such as a new environment variable.
-- Code, commits, issues, pull requests and documentation are in English. Answers to the maintainer and notifications sent to users are in French.
+- Code, commits, issues, pull requests and documentation are in English. Answers to the maintainer and notifications sent to users are in French. E-mails are in the language the user reads the site in, French or English.
 
 ### Board
 
@@ -93,10 +93,13 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 
 ## Decisions
 
-- No request limit and no way to close registration in v0.1: the site is shared with a handful of people.
-- Forgotten passwords wait for v0.3.0: resetting them takes an SMTP server.
+- No request limit and no way to close registration: the site is shared with a handful of people. Only the e-mails are limited, for each account and for the whole site.
+- E-mails go through the free plan of Mailjet. The maintainer refuses any service that asks for a card or could send a bill, so the application stops by itself well under the limit.
+- An address that is not confirmed blocks nothing: the front end shows a reminder until it is.
+- Ideas and bugs take no comments and no replies. An admin only explains why one is declined.
+- Once an admin takes up a post, its author can neither edit nor delete it: the trace of what was asked would be lost.
 - Dose changes keep their history, so that the run-out date counts each period with its own dose.
 - A supplement in a meal counts in its totals when it has a nutrition, but never changes the stock, which follows the dose.
 - Deleting a food, a supplement or a meal removes it from where it was used. The front end warns first.
 - A diet day is a model without a date, not a diary of what was eaten.
-- v0.2.0 is delivered in a single pull request per repository, at the request of the maintainer.
+- v0.2.0 and v0.3.0 are each delivered in a single pull request per repository, at the request of the maintainer.

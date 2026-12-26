@@ -1,7 +1,7 @@
 from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.adapters.sqlalchemy.models import RefreshTokenRow
@@ -24,10 +24,19 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
             )
         )
 
-    async def revoke(self, token_hash: str, now: datetime) -> UUID | None:
+    async def find_user(self, token_hash: str, now: datetime) -> UUID | None:
+        return await self._session.scalar(
+            select(RefreshTokenRow.user_id).where(
+                RefreshTokenRow.token_hash == token_hash,
+                RefreshTokenRow.revoked_at.is_(None),
+                RefreshTokenRow.expires_at > now,
+            )
+        )
+
+    async def revoke(self, token_hash: str, now: datetime) -> bool:
         # Checks and writes in one statement. A second request waits for the first one to commit,
         # then sees that the token is revoked.
-        return await self._session.scalar(
+        revoked = await self._session.scalar(
             update(RefreshTokenRow)
             .where(
                 RefreshTokenRow.token_hash == token_hash,
@@ -35,8 +44,9 @@ class SqlAlchemyRefreshTokenRepository(RefreshTokenRepository):
                 RefreshTokenRow.expires_at > now,
             )
             .values(revoked_at=now)
-            .returning(RefreshTokenRow.user_id)
+            .returning(RefreshTokenRow.id)
         )
+        return revoked is not None
 
     async def revoke_all(self, user_id: UUID, now: datetime) -> None:
         await self._session.execute(

@@ -21,6 +21,7 @@ x-app: &app
     # Inside Docker, services reach each other by name instead of localhost.
     DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-wdawt}:${POSTGRES_PASSWORD:-wdawt-local}@postgres:5432/${POSTGRES_DB:-wdawt}
     S3_ENDPOINT_URL: http://storage:9000
+    SMTP_HOST: mail
   # Same constraint as on the cluster.
   read_only: true
 
@@ -37,6 +38,8 @@ services:
         condition: service_completed_successfully
       create-bucket:
         condition: service_completed_successfully
+      mail:
+        condition: service_healthy
     healthcheck:
       <<: *healthcheck
       test:
@@ -93,6 +96,20 @@ services:
     healthcheck:
       <<: *healthcheck
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/health"]
+
+  # A mailbox that receives every e-mail of the API and forwards none.
+  mail:
+    image: axllent/mailpit:v1.35.1
+    environment:
+      MP_SMTP_AUTH: ${SMTP_USERNAME:-wdawt-local}:${SMTP_PASSWORD:-wdawt-local-secret}
+      MP_SMTP_AUTH_ALLOW_INSECURE: "true"
+      MP_DISABLE_VERSION_CHECK: "true"
+    ports:
+      - "127.0.0.1:1025:1025"
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      <<: *healthcheck
+      test: ["CMD", "/mailpit", "readyz"]
 
 volumes:
   postgres-data:

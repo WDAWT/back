@@ -22,6 +22,10 @@ class UserRepository(ABC):
     async def get_by_email(self, email: str) -> User | None: ...
 
     @abstractmethod
+    async def get_by_username(self, username: str) -> User | None:
+        """Whatever the case."""
+
+    @abstractmethod
     async def get_all(self, user_ids: Collection[UUID]) -> list[User]:
         """In no particular order. Those that do not exist are left out."""
 

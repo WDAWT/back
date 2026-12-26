@@ -1,11 +1,17 @@
 from http import HTTPStatus
 from uuid import UUID
 
-from fastapi import APIRouter
+from fastapi import APIRouter, BackgroundTasks
 
 from src.entrypoints.api.deps import Admin, CurrentUser, Limit, Offset, Services
-from src.entrypoints.api.errors import ErrorResponse
-from src.entrypoints.api.schemas.auth import ChangePasswordRequest, TokensResponse
+from src.entrypoints.api.errors import ErrorResponse, error
+from src.entrypoints.api.schemas.auth import (
+    ChangePasswordRequest,
+    CorrectedEmailResponse,
+    CorrectEmailRequest,
+    EmailVerificationRequest,
+    TokensResponse,
+)
 from src.entrypoints.api.schemas.image import ImageResponse
 from src.entrypoints.api.schemas.user import (
     EditProfileRequest,
@@ -68,6 +74,50 @@ async def change_password(
         user.id, body.current_password.get_secret_value(), body.new_password.get_secret_value()
     )
     return TokensResponse.of(tokens)
+
+
+@router.post(
+    "/me/email-verification",
+    summary="Receive a link to confirm your e-mail address",
+    status_code=HTTPStatus.NO_CONTENT,
+    responses={
+        401: ERROR,
+        409: error("email_verified"),
+        429: error("too_many_links", "email_quota_reached"),
+    },
+)
+async def request_verification(
+    body: EmailVerificationRequest,
+    user: CurrentUser,
+    services: Services,
+    background: BackgroundTasks,
+) -> None:
+    """The link works once, for 24 hours. You receive 3 links an hour and 5 a day at most."""
+    message = await services.email_links.request_verification(user.id, body.language)
+    background.add_task(services.email_links.deliver, message)
+
+
+@router.put(
+    "/me/email",
+    summary="Correct your e-mail address",
+    responses={
+        401: ERROR,
+        409: error("email_verified", "email_taken"),
+        422: error("invalid_email", "wrong_password", "validation_error"),
+    },
+)
+async def correct_email(
+    body: CorrectEmailRequest, user: CurrentUser, services: Services, background: BackgroundTasks
+) -> CorrectedEmailResponse:
+    """Only until it is confirmed. Sends a link to the new address, and cancels those that the
+    previous one received.
+    """
+    corrected, message = await services.email_links.correct_email(
+        user.id, body.email, body.current_password.get_secret_value(), body.language
+    )
+    if message is not None:
+        background.add_task(services.email_links.deliver, message)
+    return CorrectedEmailResponse(email=corrected.email, link_sent=message is not None)
 
 
 @router.put(

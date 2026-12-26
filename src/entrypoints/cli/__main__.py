@@ -39,6 +39,23 @@ def create_admin(settings: Settings, options: argparse.Namespace) -> None:
     logger.info("%s is an admin and can log in.", user.username)
 
 
+def create_password_link(settings: Settings, options: argparse.Namespace) -> None:
+    async def create() -> str:
+        container = build_container(settings)
+        try:
+            return await container.email_links.create_password_link(options.username)
+        finally:
+            await container.database.close()
+
+    try:
+        link = asyncio.run(create())
+    except DomainError as error:
+        raise SystemExit(error.message) from None
+    logger.info("Works once, for one hour. Give it to %s only:", options.username)
+    # Not in the logs, which are kept: only on the screen.
+    print(link)  # noqa: T201
+
+
 def main(arguments: Sequence[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="python -m src.entrypoints.cli")
     commands = parser.add_subparsers(metavar="command", required=True)
@@ -53,6 +70,13 @@ def main(arguments: Sequence[str] | None = None) -> None:
     command.add_argument("--email", required=True)
     command.add_argument("--username", required=True)
     command.set_defaults(run=create_admin)
+
+    command = commands.add_parser(
+        "create-password-link",
+        help="print a link to choose a new password, for a user who cannot receive the e-mail",
+    )
+    command.add_argument("--username", required=True)
+    command.set_defaults(run=create_password_link)
 
     options = parser.parse_args(arguments)
     settings = load_settings()

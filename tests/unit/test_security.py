@@ -53,15 +53,15 @@ def test_the_user_of_a_token_cannot_be_changed() -> None:
 
 def test_refresh_tokens_are_random_and_stored_as_a_hash() -> None:
     provider = JwtTokenProvider(SECRET)
-    tokens = {provider.create_refresh_token() for _ in range(100)}
+    tokens = {provider.create_secret_token() for _ in range(100)}
 
     assert len(tokens) == 100
     for token in tokens:
         # 32 random bytes, written in base64.
         assert len(token) == 43
         # The size of the column.
-        assert len(provider.hash_refresh_token(token)) == 64
-        assert provider.hash_refresh_token(token) == provider.hash_refresh_token(token)
+        assert len(provider.hash_secret_token(token)) == 64
+        assert provider.hash_secret_token(token) == provider.hash_secret_token(token)
 
 
 async def test_passwords_are_hashed_with_argon2() -> None:
