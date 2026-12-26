@@ -13,9 +13,9 @@ class TokenProvider(ABC):
         """The id of the user, or None if the token is forged or expired."""
 
     @abstractmethod
-    def create_refresh_token(self) -> str:
-        """Random, and too long to be guessed."""
+    def create_secret_token(self) -> str:
+        """Random, and too long to be guessed: a refresh token, or the one of a link."""
 
     @abstractmethod
-    def hash_refresh_token(self, token: str) -> str:
+    def hash_secret_token(self, token: str) -> str:
         """What the database stores, so that reading it gives no usable token."""

@@ -57,6 +57,8 @@ class UserRow(Base):
     avatar_key: Mapped[str | None] = mapped_column(String(255))
     background_key: Mapped[str | None] = mapped_column(String(255))
     restock_reminders_enabled: Mapped[bool]
+    # Empty until the owner opens the link sent to the address.
+    email_verified_at: Mapped[datetime | None]
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 
@@ -327,3 +329,75 @@ class DietDayMealRow(Base):
     meal: Mapped[MealRow] = relationship(lazy="joined", innerjoin=True, viewonly=True)
 
     __mapper_args__ = MAY_BE_GONE
+
+
+class EmailLinkRow(Base):
+    """A link sent by e-mail, to choose a new password or to confirm the address."""
+
+    __tablename__ = "email_links"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    user_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    purpose: Mapped[str] = mapped_column(String(20))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    expires_at: Mapped[datetime]
+    revoked_at: Mapped[datetime | None]
+    created_at: Mapped[datetime]
+
+    __table_args__ = (
+        CheckConstraint("purpose IN ('password_reset', 'email_verification')", name="purpose"),
+    )
+
+
+class DailyEmailsRow(Base):
+    """How many e-mails were sent on a day.
+
+    Refers to no account on purpose: deleting accounts must not give e-mails back.
+    """
+
+    __tablename__ = "daily_emails"
+
+    day: Mapped[date] = mapped_column(primary_key=True)
+    sent: Mapped[int]
+
+    __table_args__ = (CheckConstraint("sent >= 1", name="sent_positive"),)
+
+
+class FeedbackPostRow(Base):
+    """An idea or a bug. It stays when its author leaves, without their name."""
+
+    __tablename__ = "feedback_posts"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    author_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), index=True
+    )
+    category: Mapped[str] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(String(2000))
+    status: Mapped[str] = mapped_column(String(20))
+    decline_reason: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        CheckConstraint("category IN ('idea', 'bug')", name="category"),
+        CheckConstraint("title <> ''", name="title_not_empty"),
+        CheckConstraint("description <> ''", name="description_not_empty"),
+        CheckConstraint("status IN ('pending', 'in_progress', 'done', 'declined')", name="status"),
+        CheckConstraint("decline_reason IS NULL OR status = 'declined'", name="decline_reason"),
+    )
+
+
+class FeedbackVoteRow(Base):
+    """Who voted for which post. The primary key allows one vote for each."""
+
+    __tablename__ = "feedback_votes"
+
+    post_id: Mapped[UUID] = mapped_column(
+        ForeignKey("feedback_posts.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    created_at: Mapped[datetime]

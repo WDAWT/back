@@ -14,6 +14,7 @@ from src.domain.exceptions import (
     ForbiddenError,
     InvalidInputError,
     NotFoundError,
+    TooManyRequestsError,
 )
 from src.entrypoints.api.app import create_app
 
@@ -53,6 +54,7 @@ async def test_live_returns_the_version(client: httpx.AsyncClient) -> None:
         (ForbiddenError("m"), 403, "forbidden"),
         (NotFoundError("m"), 404, "not_found"),
         (ConflictError("m"), 409, "conflict"),
+        (TooManyRequestsError("m"), 429, "too_many_requests"),
         (DomainError("m"), 400, "domain_error"),
         (SupplementNotFoundError("m"), 404, "supplement_not_found"),
     ],
@@ -111,3 +113,20 @@ async def test_cors(client: httpx.AsyncClient, origin: str, allowed: bool) -> No
     response = await client.get("/health/live", headers={"Origin": origin})
 
     assert (response.headers.get("access-control-allow-origin") == origin) is allowed
+
+
+async def test_the_documentation_names_the_errors_of_each_route(client: httpx.AsyncClient) -> None:
+    paths = (await client.get("/openapi.json")).json()["paths"]
+
+    def described(method: str, path: str, status: int) -> str:
+        description: str = paths[f"/api/v1{path}"][method]["responses"][str(status)]["description"]
+        return description
+
+    assert described("patch", "/feedback/{post_id}", 409) == "`feedback_locked`"
+    assert described("delete", "/feedback/{post_id}", 409) == "`feedback_locked`"
+    assert described("put", "/feedback/{post_id}/vote", 409) == "`votes_closed`"
+    assert described("delete", "/feedback/{post_id}/vote", 409) == "`votes_closed`"
+    assert "`invalid_link`" in described("post", "/auth/reset-password", 422)
+    assert "`invalid_link`" in described("post", "/auth/verify-email", 422)
+    assert "`too_many_links`" in described("post", "/users/me/email-verification", 429)
+    assert "`email_quota_reached`" in described("post", "/auth/forgotten-password", 429)

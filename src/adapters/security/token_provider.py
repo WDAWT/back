@@ -30,9 +30,9 @@ class JwtTokenProvider(TokenProvider):
             return None
         return UUID(claims["sub"]) if now.timestamp() < claims["exp"] else None
 
-    def create_refresh_token(self) -> str:
+    def create_secret_token(self) -> str:
         return secrets.token_urlsafe(32)
 
-    def hash_refresh_token(self, token: str) -> str:
+    def hash_secret_token(self, token: str) -> str:
         # A fast hash is enough: unlike a password, the token is random and cannot be guessed.
         return hashlib.sha256(token.encode()).hexdigest()

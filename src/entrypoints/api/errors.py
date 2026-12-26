@@ -2,6 +2,7 @@
 
 from collections.abc import Mapping
 from http import HTTPStatus
+from typing import Any
 
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
@@ -16,6 +17,7 @@ from src.domain.exceptions import (
     ForbiddenError,
     InvalidInputError,
     NotFoundError,
+    TooManyRequestsError,
 )
 
 STATUS_BY_ERROR: dict[type[DomainError], HTTPStatus] = {
@@ -24,12 +26,18 @@ STATUS_BY_ERROR: dict[type[DomainError], HTTPStatus] = {
     ForbiddenError: HTTPStatus.FORBIDDEN,
     NotFoundError: HTTPStatus.NOT_FOUND,
     ConflictError: HTTPStatus.CONFLICT,
+    TooManyRequestsError: HTTPStatus.TOO_MANY_REQUESTS,
 }
 
 
 class ErrorResponse(BaseModel):
     code: str
     message: str
+
+
+def error(*codes: str) -> dict[str, Any]:
+    """How the documentation describes an answer: with the codes that the front end can receive."""
+    return {"model": ErrorResponse, "description": ", ".join(f"`{code}`" for code in codes)}
 
 
 def _response(

@@ -34,6 +34,8 @@ class User:
     avatar_key: str | None = None
     background_key: str | None = None
     restock_reminders_enabled: bool = False
+    # Empty until the owner uses a link received at this address.
+    email_verified_at: datetime | None = None
 
 
 @dataclass(frozen=True)

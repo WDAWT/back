@@ -1,5 +1,6 @@
 import asyncio
 import io
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import timedelta
@@ -125,6 +126,36 @@ def delete_bucket(settings: Settings) -> None:
         for image in server.Bucket(settings.s3_bucket).objects.all():
             image.delete()
         server.Bucket(settings.s3_bucket).delete()
+
+
+class Mailbox:
+    """The e-mails that Mailpit received from one test, from the oldest to the newest."""
+
+    def __init__(self, settings: Settings) -> None:
+        self._api = f"http://{settings.smtp_host}:8025/api/v1"
+        self._query: dict[str, str | int] = {"query": f"from:{settings.email_from}", "limit": 500}
+
+    async def read(self) -> list[dict[str, Any]]:
+        async with httpx.AsyncClient() as client:
+            found = (await client.get(f"{self._api}/search", params=self._query)).json()
+            ids = [message["ID"] for message in reversed(found["messages"])]
+            return [(await client.get(f"{self._api}/message/{each}")).json() for each in ids]
+
+    async def last(self) -> dict[str, Any]:
+        return (await self.read())[-1]
+
+    async def last_token(self) -> str:
+        """The one of the link in the last e-mail."""
+        return token_in((await self.last())["Text"])
+
+    async def empty(self) -> None:
+        async with httpx.AsyncClient() as client:
+            await client.delete(f"{self._api}/search", params=self._query)
+
+
+def token_in(text: str) -> str:
+    [token] = re.findall(r"#token=([\w.-]+)", text)
+    return str(token)
 
 
 def with_database(settings: Settings, url: str) -> Settings:

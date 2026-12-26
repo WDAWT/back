@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import timedelta
+from uuid import UUID
 
 import pytest
 
@@ -13,6 +14,7 @@ from src.domain.exceptions import (
     InvalidPasswordError,
     InvalidRefreshTokenError,
     InvalidUsernameError,
+    NotFoundError,
     UsernameTakenError,
     WrongCredentialsError,
     WrongPasswordError,
@@ -22,7 +24,7 @@ from src.domain.model.user import Role, User
 from src.domain.services.auth import AuthService
 from tests.fakes.clock import FakeClock
 from tests.fakes.password_hasher import FakePasswordHasher
-from tests.fakes.unit_of_work import InMemoryUnitOfWork
+from tests.fakes.unit_of_work import InMemoryUnitOfWork, InMemoryUserRepository
 
 PASSWORD = "a long password"
 SECOND = timedelta(seconds=1)
@@ -254,3 +256,42 @@ async def test_printing_an_account_or_its_tokens_shows_no_secret(auth: AuthServi
     assert "Alice" in printed
     for secret in (user.password_hash, tokens.access, tokens.refresh):
         assert secret not in printed
+
+
+@pytest.mark.parametrize("change", ["password", "deletion"])
+async def test_an_account_that_changes_while_logging_in(
+    auth: AuthService, work: InMemoryUnitOfWork, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    tokens = await register(auth)
+    sessions = dict(work.saved_tokens)
+    lock = InMemoryUserRepository.lock
+
+    async def wait_for_the_change(self: InMemoryUserRepository, user_id: UUID) -> User:
+        if change == "deletion":
+            raise NotFoundError("User not found")
+        return replace(await lock(self, user_id), password_hash="another hash")
+
+    monkeypatch.setattr(InMemoryUserRepository, "lock", wait_for_the_change)
+
+    with pytest.raises(WrongCredentialsError):
+        await auth.login("alice@example.com", PASSWORD)
+    assert work.saved_tokens == sessions
+    if change == "deletion":
+        with pytest.raises(InvalidRefreshTokenError):
+            await auth.refresh(tokens.refresh)
+
+
+async def test_a_session_revoked_while_it_was_renewed(
+    auth: AuthService, work: InMemoryUnitOfWork, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tokens = await register(auth)
+    lock = InMemoryUserRepository.lock
+
+    async def wait_for_the_logout(self: InMemoryUserRepository, user_id: UUID) -> User:
+        await work.refresh_tokens.revoke_all(user_id, FakeClock().now())
+        return await lock(self, user_id)
+
+    monkeypatch.setattr(InMemoryUserRepository, "lock", wait_for_the_logout)
+
+    with pytest.raises(InvalidRefreshTokenError):
+        await auth.refresh(tokens.refresh)

@@ -57,6 +57,7 @@ async def test_what_everyone_sees_and_what_only_the_owner_sees(
     assert public.json() == shown | {"background_url": background}
     assert mine.json() == public.json() | {
         "email": "alice@example.com",
+        "email_verified": False,
         "roles": ["user"],
         "restock_reminders_enabled": True,
         "created_at": edited.json()["created_at"],

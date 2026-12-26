@@ -6,14 +6,20 @@ from src.domain.model.token import RefreshToken
 
 
 class RefreshTokenRepository(ABC):
+    """Lock the user before adding a token, otherwise it can survive the logout of every device."""
+
     @abstractmethod
     async def add(self, token: RefreshToken) -> None: ...
 
     @abstractmethod
-    async def revoke(self, token_hash: str, now: datetime) -> UUID | None:
-        """Returns the id of the user, or None if the token is unknown, expired or already revoked.
+    async def find_user(self, token_hash: str, now: datetime) -> UUID | None:
+        """Whose token it is, or None if it is unknown, expired or revoked."""
 
-        When two requests send the same token together, only one of them gets the user.
+    @abstractmethod
+    async def revoke(self, token_hash: str, now: datetime) -> bool:
+        """Returns False if the token is unknown, expired or already revoked.
+
+        When two requests send the same token together, only one of them gets True.
         """
 
     @abstractmethod

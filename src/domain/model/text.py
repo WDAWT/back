@@ -11,8 +11,12 @@ def clean_text(field: str, value: str | None, max_length: int) -> str | None:
     return text or None
 
 
+def clean_required(field: str, value: str, max_length: int) -> str:
+    text = clean_text(field, value, max_length)
+    if text is None:
+        raise InvalidInputError(f"The {field} cannot be empty.")
+    return text
+
+
 def clean_name(value: str) -> str:
-    name = clean_text("name", value, 100)
-    if name is None:
-        raise InvalidInputError("The name cannot be empty.")
-    return name
+    return clean_required("name", value, 100)

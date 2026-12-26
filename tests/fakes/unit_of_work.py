@@ -1,13 +1,22 @@
 """A database in memory, with the same promises as the real one."""
 
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
-from datetime import datetime
+from datetime import date, datetime
 from typing import Self
 from uuid import UUID
 
 from src.domain.exceptions import EmailTakenError, NotFoundError, UsernameTakenError
 from src.domain.model.diet_day import DayMeal, DietDay, in_order
+from src.domain.model.email_link import EmailLink, LinkPurpose
+from src.domain.model.feedback import (
+    FeedbackCategory,
+    FeedbackFilter,
+    FeedbackPost,
+    FeedbackSort,
+    FeedbackStatus,
+    FeedbackView,
+)
 from src.domain.model.food import Food
 from src.domain.model.meal import Meal, MealFood, MealSupplement
 from src.domain.model.notification import Notification
@@ -16,7 +25,10 @@ from src.domain.model.restock import Restock
 from src.domain.model.supplement import Supplement
 from src.domain.model.token import RefreshToken
 from src.domain.model.user import Profile, User
+from src.domain.ports.daily_email_repository import DailyEmailRepository
 from src.domain.ports.diet_day_repository import DietDayRepository
+from src.domain.ports.email_link_repository import EmailLinkRepository
+from src.domain.ports.feedback_repository import FeedbackRepository
 from src.domain.ports.food_repository import FoodRepository
 from src.domain.ports.meal_repository import MealRepository
 from src.domain.ports.notification_repository import NotificationRepository
@@ -34,8 +46,11 @@ class InMemoryUserRepository(UserRepository):
         supplements: dict[UUID, Supplement],
         meals: dict[UUID, Meal],
         diet_days: dict[UUID, DietDay],
+        posts: dict[UUID, FeedbackPost],
+        votes: set[tuple[UUID, UUID]],
     ) -> None:
         self._users = users
+        self._posts, self._votes = posts, votes
         self._owned = supplements, meals, diet_days
 
     async def get(self, user_id: UUID) -> User | None:
@@ -60,6 +75,10 @@ class InMemoryUserRepository(UserRepository):
     async def update(self, user: User) -> None:
         await self.add(user)
 
+    async def get_by_username(self, username: str) -> User | None:
+        found = (user for user in self._users.values() if user.username.lower() == username.lower())
+        return next(found, None)
+
     async def get_all(self, user_ids: Collection[UUID]) -> list[User]:
         return [user for user in self._users.values() if user.id in user_ids]
 
@@ -79,6 +98,10 @@ class InMemoryUserRepository(UserRepository):
 
     async def delete(self, user_id: UUID) -> None:
         self._users.pop(user_id, None)
+        for post in list(self._posts.values()):
+            if post.author_id == user_id:
+                self._posts[post.id] = replace(post, author_id=None)
+        self._votes -= {vote for vote in self._votes if vote[1] == user_id}
 
 
 class InMemoryRefreshTokenRepository(RefreshTokenRepository):
@@ -90,9 +113,13 @@ class InMemoryRefreshTokenRepository(RefreshTokenRepository):
     async def add(self, token: RefreshToken) -> None:
         self._tokens[token.token_hash] = token
 
-    async def revoke(self, token_hash: str, now: datetime) -> UUID | None:
-        token = self._tokens.pop(token_hash, None)
+    async def find_user(self, token_hash: str, now: datetime) -> UUID | None:
+        token = self._tokens.get(token_hash)
         return token.user_id if token is not None and token.expires_at > now else None
+
+    async def revoke(self, token_hash: str, now: datetime) -> bool:
+        token = self._tokens.pop(token_hash, None)
+        return token is not None and token.expires_at > now
 
     async def revoke_all(self, user_id: UUID, now: datetime) -> None:
         self._delete({t.token_hash for t in self._tokens.values() if t.user_id == user_id})
@@ -391,6 +418,138 @@ class InMemoryDietDayRepository(DietDayRepository):
         )
 
 
+class InMemoryEmailLinkRepository(EmailLinkRepository):
+    def __init__(self, links: dict[str, EmailLink], revoked: set[str]) -> None:
+        self._links, self._revoked = links, revoked
+
+    async def add(self, link: EmailLink) -> None:
+        self._links[link.token_hash] = link
+
+    async def find_user(self, token_hash: str, purpose: LinkPurpose, now: datetime) -> UUID | None:
+        link = self._links.get(token_hash)
+        works = self._works(token_hash, now) and link is not None and link.purpose == purpose
+        return link.user_id if works and link is not None else None
+
+    async def revoke(self, token_hash: str, now: datetime) -> bool:
+        works = self._works(token_hash, now)
+        self._revoked.add(token_hash)
+        return works
+
+    async def revoke_all(
+        self, user_id: UUID, purposes: Collection[LinkPurpose], now: datetime
+    ) -> None:
+        self._revoked |= {
+            link.token_hash
+            for link in self._links.values()
+            if link.user_id == user_id and link.purpose in purposes
+        }
+
+    async def count_since(self, user_id: UUID, moment: datetime) -> int:
+        return sum(
+            link.user_id == user_id and link.created_at > moment for link in self._links.values()
+        )
+
+    async def delete_until(self, user_id: UUID, moment: datetime) -> None:
+        for link in list(self._links.values()):
+            if link.user_id == user_id and link.created_at <= moment:
+                del self._links[link.token_hash]
+
+    def _works(self, token_hash: str, now: datetime) -> bool:
+        link = self._links.get(token_hash)
+        return link is not None and token_hash not in self._revoked and link.expires_at > now
+
+
+class InMemoryDailyEmailRepository(DailyEmailRepository):
+    def __init__(self, days: dict[date, int]) -> None:
+        self._days = days
+
+    async def count(self, day: date) -> int:
+        return self._days.get(day, 0)
+
+    async def add_one(self, day: date, limit: int) -> bool:
+        if await self.count(day) >= limit:
+            return False
+        self._days[day] = await self.count(day) + 1
+        return True
+
+
+class InMemoryFeedbackRepository(FeedbackRepository):
+    def __init__(
+        self,
+        posts: dict[UUID, FeedbackPost],
+        votes: set[tuple[UUID, UUID]],
+        users: dict[UUID, User],
+    ) -> None:
+        self._posts, self._votes, self._users = posts, votes, users
+
+    async def lock(self, post_id: UUID) -> FeedbackPost:
+        if post_id not in self._posts:
+            raise NotFoundError("Post not found")
+        return self._posts[post_id]
+
+    async def hold(self, post_ids: Collection[UUID]) -> list[FeedbackPost]:
+        return [post for post in self._posts.values() if post.id in post_ids]
+
+    async def view(self, post_id: UUID, viewer_id: UUID) -> FeedbackView | None:
+        post = self._posts.get(post_id)
+        return None if post is None else self._seen(post, viewer_id)
+
+    async def page(
+        self,
+        viewer_id: UUID,
+        chosen: FeedbackFilter,
+        sort: FeedbackSort,
+        limit: int,
+        offset: int,
+    ) -> Page[FeedbackView]:
+        views = [
+            self._seen(post, viewer_id)
+            for post in self._posts.values()
+            if chosen.category in (None, post.category)
+            and chosen.status in (None, post.status)
+            and chosen.author_id in (None, post.author_id)
+        ]
+        views.sort(key=lambda view: view.post.created_at, reverse=True)
+        if sort is FeedbackSort.VOTES:
+            views.sort(key=lambda view: view.votes, reverse=True)
+        return Page(views[offset : offset + limit], len(views))
+
+    async def count_by_category(self) -> Mapping[FeedbackCategory, int]:
+        return {
+            category: sum(post.category is category for post in self._posts.values())
+            for category in FeedbackCategory
+        }
+
+    async def add(self, post: FeedbackPost) -> None:
+        self._posts[post.id] = post
+
+    async def update(self, post: FeedbackPost) -> None:
+        self._posts[post.id] = post
+
+    async def delete(self, post_id: UUID) -> None:
+        self._posts.pop(post_id, None)
+        self._votes -= {vote for vote in self._votes if vote[0] == post_id}
+
+    async def delete_all(self, author_id: UUID, statuses: Collection[FeedbackStatus]) -> None:
+        for post in list(self._posts.values()):
+            if post.author_id == author_id and post.status in statuses:
+                await self.delete(post.id)
+
+    async def add_vote(self, post_id: UUID, user_id: UUID, now: datetime) -> None:
+        self._votes.add((post_id, user_id))
+
+    async def remove_vote(self, post_id: UUID, user_id: UUID) -> None:
+        self._votes.discard((post_id, user_id))
+
+    def _seen(self, post: FeedbackPost, viewer_id: UUID) -> FeedbackView:
+        return FeedbackView(
+            post=post,
+            author=None if post.author_id is None else self._users[post.author_id],
+            votes=sum(post_id == post.id for post_id, _ in self._votes),
+            voted=(post.id, viewer_id) in self._votes,
+        )
+
+
 class InMemoryUnitOfWork(UnitOfWork):
     """Forgets everything that is not committed."""
 
@@ -403,16 +562,29 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_foods: dict[UUID, Food] = {}
         self.saved_meals: dict[UUID, Meal] = {}
         self.saved_diet_days: dict[UUID, DietDay] = {}
+        self.saved_links: dict[str, EmailLink] = {}
+        self.saved_revoked_links: set[str] = set()
+        self.saved_daily_emails: dict[date, int] = {}
+        self.saved_posts: dict[UUID, FeedbackPost] = {}
+        # The post, then the voter.
+        self.saved_votes: set[tuple[UUID, UUID]] = set()
 
     async def __aenter__(self) -> Self:
         self._users, self._tokens = dict(self.saved_users), dict(self.saved_tokens)
+        self._posts, self._votes = dict(self.saved_posts), set(self.saved_votes)
+        self.feedback = InMemoryFeedbackRepository(self._posts, self._votes, self._users)
         self._supplements = dict(self.saved_supplements)
         self._restocks = dict(self.saved_restocks)
         self._notifications = dict(self.saved_notifications)
         self._foods = dict(self.saved_foods)
         self._meals, self._diet_days = dict(self.saved_meals), dict(self.saved_diet_days)
         self.users = InMemoryUserRepository(
-            self._users, self._supplements, self._meals, self._diet_days
+            self._users,
+            self._supplements,
+            self._meals,
+            self._diet_days,
+            self._posts,
+            self._votes,
         )
         self.refresh_tokens = InMemoryRefreshTokenRepository(self._tokens)
         self.supplements = InMemorySupplementRepository(
@@ -424,6 +596,10 @@ class InMemoryUnitOfWork(UnitOfWork):
         meals = InMemoryMealRepository(self._meals, self._foods, self._supplements, self._diet_days)
         self.meals = meals
         self.diet_days = InMemoryDietDayRepository(self._diet_days, meals)
+        self._links, self._revoked = dict(self.saved_links), set(self.saved_revoked_links)
+        self.email_links = InMemoryEmailLinkRepository(self._links, self._revoked)
+        self._daily_emails = dict(self.saved_daily_emails)
+        self.daily_emails = InMemoryDailyEmailRepository(self._daily_emails)
         return self
 
     async def __aexit__(self, *error: object) -> None: ...
@@ -435,3 +611,6 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_notifications = self._notifications
         self.saved_foods = self._foods
         self.saved_meals, self.saved_diet_days = self._meals, self._diet_days
+        self.saved_links, self.saved_revoked_links = self._links, self._revoked
+        self.saved_daily_emails = self._daily_emails
+        self.saved_posts, self.saved_votes = self._posts, self._votes
