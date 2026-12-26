@@ -10,6 +10,7 @@ from src.domain.model.meal import Meal, MealFood, MealSupplement
 from src.domain.model.nutrition import Nutrition
 from src.domain.model.supplement import Dose, DoseUnit, Supplement
 from src.domain.model.user import Role, User
+from src.domain.model.workout import Exercise, ExerciseSet, TrainingMethod, Workout, WorkoutTask
 
 CREATED = datetime(2027, 1, 1, tzinfo=UTC)
 
@@ -96,6 +97,44 @@ def a_meal(
         supplements=tuple(
             MealSupplement.of(supplement, Decimal(quantity)) for supplement, quantity in supplements
         ),
+        created_at=CREATED,
+        updated_at=CREATED,
+    )
+
+
+def sets(
+    *each: tuple[float | None, int] | tuple[float | None, int, int],
+) -> tuple[ExerciseSet, ...]:
+    """The weight, the repetitions and the rest of each."""
+    return tuple(
+        ExerciseSet(reps, None if weight is None else Decimal(str(weight)), *rest)
+        for weight, reps, *rest in each
+    )
+
+
+def a_task(
+    method: TrainingMethod = TrainingMethod.CLASSIC,
+    *exercises: tuple[str, tuple[ExerciseSet, ...]],
+    rounds: int | None = None,
+    rest: int | None = None,
+) -> WorkoutTask:
+    return WorkoutTask(
+        method,
+        tuple(Exercise(name, each) for name, each in exercises),
+        rounds=rounds,
+        rest_seconds=rest,
+    )
+
+
+SQUATS = a_task(TrainingMethod.CLASSIC, ("Squat", sets((80, 10, 120), (80, 8, 120))))
+
+
+def a_workout(owner: User, name: str = "Legs", *tasks: WorkoutTask) -> Workout:
+    return Workout(
+        id=uuid4(),
+        owner_id=owner.id,
+        name=name,
+        tasks=tasks or (SQUATS,),
         created_at=CREATED,
         updated_at=CREATED,
     )

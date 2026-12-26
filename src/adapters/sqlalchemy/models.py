@@ -310,6 +310,14 @@ class WorkoutRow(Base):
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 
+    # In the order chosen by the owner, always read and written with the workout.
+    tasks: Mapped[list[WorkoutTaskRow]] = relationship(
+        order_by="WorkoutTaskRow.position",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
     __table_args__ = (CheckConstraint("name <> ''", name="name_not_empty"),)
 
 
@@ -325,6 +333,13 @@ class WorkoutTaskRow(Base):
     # Both for a group of exercises only, whose sets have no rest of their own.
     rounds: Mapped[int | None]
     rest_seconds: Mapped[int | None]
+
+    exercises: Mapped[list[WorkoutExerciseRow]] = relationship(
+        order_by="WorkoutExerciseRow.position",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     __table_args__ = (
         # Its index also serves the foreign key.
@@ -351,6 +366,13 @@ class WorkoutExerciseRow(Base):
     task_id: Mapped[UUID] = mapped_column(ForeignKey("workout_tasks.id", ondelete="CASCADE"))
     position: Mapped[int]
     name: Mapped[str] = mapped_column(String(100))
+
+    sets: Mapped[list[WorkoutSetRow]] = relationship(
+        order_by="WorkoutSetRow.position",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
 
     __table_args__ = (
         UniqueConstraint("task_id", "position"),

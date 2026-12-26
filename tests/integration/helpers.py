@@ -1,7 +1,7 @@
 import asyncio
 import io
 import re
-from collections.abc import Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextlib import contextmanager
 from datetime import timedelta
 from typing import Any
@@ -11,8 +11,9 @@ import httpx
 from alembic.config import Config
 from PIL import Image
 from pydantic import SecretStr
-from sqlalchemy import NullPool, make_url, text
+from sqlalchemy import NullPool, event, make_url, text
 from sqlalchemy.ext.asyncio import create_async_engine
+from sqlalchemy.util import await_only
 
 from src.adapters.system_clock import SystemClock
 from src.config import Settings
@@ -77,6 +78,26 @@ async def add(client: httpx.AsyncClient, owner: Headers, path: str, **body: obje
     response = await client.post(f"/api/v1/{path}", json=body, headers=owner)
     assert response.status_code == 201, response.text
     return response.json()
+
+
+def before_reading(
+    container: Container, table: str, change: Callable[[], Awaitable[None]], *, nth: int = 1
+) -> list[str]:
+    """Runs `change` in the middle of a request, right before the nth query on this table.
+
+    Returns what is left to wait for: an empty list once it is done.
+    """
+    left = [table] * nth
+
+    def interrupt(_: object, __: object, statement: str, *___: object) -> None:
+        if left and f"FROM {table}" in statement:
+            left.pop()
+            if not left:
+                await_only(change())
+
+    # The engine belongs to one test, and so does the listener.
+    event.listen(container.database.engine.sync_engine, "before_cursor_execute", interrupt)
+    return left
 
 
 def ago(days: int) -> str:
