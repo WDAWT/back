@@ -215,6 +215,40 @@ async def test_a_refresh_token_sent_five_times_at_once_works_once(
     assert Counter(response.status_code for response in responses) == {200: 1, 401: 4}
 
 
+@pytest.mark.parametrize("how", ["login", "refresh"])
+async def test_no_session_opened_during_a_password_change_survives_it(
+    client: httpx.AsyncClient, how: str
+) -> None:
+    """Someone who has the old password, or a stolen session, tries without a pause."""
+
+    async def attack(email: str, stolen: list[dict[str, str]]) -> None:
+        for _ in range(100):
+            answer = (
+                await client.post(f"{AUTH}/login", json=CREDENTIALS | {"email": email})
+                if how == "login"
+                else await refresh(client, stolen[-1])
+            )
+            if answer.status_code != 200:
+                return
+            stolen.append(answer.json())
+
+    for number in range(8):
+        owner = await register(client, f"Alice{number}")
+        stolen = [owner]
+        changed, _ = await asyncio.gather(
+            client.put(
+                "/api/v1/users/me/password",
+                json={"current_password": PASSWORD, "new_password": "another password"},
+                headers=bearer(owner),
+            ),
+            attack(f"alice{number}@example.com", stolen),
+        )
+
+        assert changed.status_code == 200
+        assert {(await refresh(client, tokens)).status_code for tokens in stolen[-3:]} == {401}
+        assert (await refresh(client, changed.json())).status_code == 200
+
+
 async def test_five_simultaneous_registrations_with_one_address_create_one_account(
     client: httpx.AsyncClient,
 ) -> None:

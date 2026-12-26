@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 from src.domain.exceptions import (
     InvalidAccessTokenError,
     InvalidRefreshTokenError,
+    NotFoundError,
     WrongCredentialsError,
     WrongPasswordError,
 )
@@ -57,11 +58,20 @@ class AuthService:
         email = clean_email(email)
         async with self._unit_of_work() as work:
             user = await work.users.get_by_email(email)
-            if user is None:
-                # Takes the time of a real check: the delay must not reveal who has an account.
-                await self._passwords.hash(password)
-                raise WrongCredentialsError
-            if not await self._passwords.verify(password, user.password_hash):
+        if user is None:
+            # Takes the time of a real check: the delay must not reveal who has an account.
+            await self._passwords.hash(password)
+            raise WrongCredentialsError
+        if not await self._passwords.verify(password, user.password_hash):
+            raise WrongCredentialsError
+        async with self._unit_of_work() as work:
+            try:
+                current = await work.users.lock(user.id)
+            except NotFoundError:
+                raise WrongCredentialsError from None
+            # The check takes a while, and the password can have changed meanwhile. This session
+            # would then survive, although every device was logged out.
+            if current.password_hash != user.password_hash:
                 raise WrongCredentialsError
             tokens = await self._open_session(work, user.id)
             await work.commit()
@@ -69,10 +79,20 @@ class AuthService:
 
     async def refresh(self, refresh_token: str) -> Tokens:
         """Exchanges a refresh token for new tokens. It cannot be used again."""
+        token_hash, now = self._tokens.hash_secret_token(refresh_token), self._clock.now()
+        over = InvalidRefreshTokenError("This session is over. Log in again.")
         async with self._unit_of_work() as work:
-            user_id = await self._revoke(work, refresh_token)
+            user_id = await work.refresh_tokens.find_user(token_hash, now)
             if user_id is None:
-                raise InvalidRefreshTokenError("This session is over. Log in again.")
+                raise over
+            # A change of password that logs out every device also locks the user. It is therefore
+            # either finished, and this token is revoked, or it will see the new one.
+            try:
+                await work.users.lock(user_id)
+            except NotFoundError:
+                raise over from None
+            if not await work.refresh_tokens.revoke(token_hash, now):
+                raise over
             tokens = await self._open_session(work, user_id)
             await work.commit()
         return tokens
@@ -80,7 +100,9 @@ class AuthService:
     async def logout(self, refresh_token: str) -> None:
         """Does nothing if the session is already over."""
         async with self._unit_of_work() as work:
-            await self._revoke(work, refresh_token)
+            await work.refresh_tokens.revoke(
+                self._tokens.hash_secret_token(refresh_token), self._clock.now()
+            )
             await work.commit()
 
     async def change_password(self, user_id: UUID, current: str, new: str) -> Tokens:
@@ -125,6 +147,7 @@ class AuthService:
         )
 
     async def _open_session(self, work: UnitOfWork, user_id: UUID) -> Tokens:
+        """Only after locking the user, or adding them."""
         now = self._clock.now()
         refresh_token = self._tokens.create_secret_token()
         await work.refresh_tokens.delete_expired(user_id, now)
@@ -140,9 +163,4 @@ class AuthService:
         return Tokens(
             access=self._tokens.create_access_token(user_id, now + ACCESS_TOKEN_LIFETIME),
             refresh=refresh_token,
-        )
-
-    async def _revoke(self, work: UnitOfWork, refresh_token: str) -> UUID | None:
-        return await work.refresh_tokens.revoke(
-            self._tokens.hash_secret_token(refresh_token), self._clock.now()
         )

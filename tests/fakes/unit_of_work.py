@@ -47,9 +47,10 @@ class InMemoryUserRepository(UserRepository):
         meals: dict[UUID, Meal],
         diet_days: dict[UUID, DietDay],
         posts: dict[UUID, FeedbackPost],
+        votes: set[tuple[UUID, UUID]],
     ) -> None:
         self._users = users
-        self._posts = posts
+        self._posts, self._votes = posts, votes
         self._owned = supplements, meals, diet_days
 
     async def get(self, user_id: UUID) -> User | None:
@@ -100,6 +101,7 @@ class InMemoryUserRepository(UserRepository):
         for post in list(self._posts.values()):
             if post.author_id == user_id:
                 self._posts[post.id] = replace(post, author_id=None)
+        self._votes -= {vote for vote in self._votes if vote[1] == user_id}
 
 
 class InMemoryRefreshTokenRepository(RefreshTokenRepository):
@@ -111,9 +113,13 @@ class InMemoryRefreshTokenRepository(RefreshTokenRepository):
     async def add(self, token: RefreshToken) -> None:
         self._tokens[token.token_hash] = token
 
-    async def revoke(self, token_hash: str, now: datetime) -> UUID | None:
-        token = self._tokens.pop(token_hash, None)
+    async def find_user(self, token_hash: str, now: datetime) -> UUID | None:
+        token = self._tokens.get(token_hash)
         return token.user_id if token is not None and token.expires_at > now else None
+
+    async def revoke(self, token_hash: str, now: datetime) -> bool:
+        token = self._tokens.pop(token_hash, None)
+        return token is not None and token.expires_at > now
 
     async def revoke_all(self, user_id: UUID, now: datetime) -> None:
         self._delete({t.token_hash for t in self._tokens.values() if t.user_id == user_id})
@@ -578,6 +584,7 @@ class InMemoryUnitOfWork(UnitOfWork):
             self._meals,
             self._diet_days,
             self._posts,
+            self._votes,
         )
         self.refresh_tokens = InMemoryRefreshTokenRepository(self._tokens)
         self.supplements = InMemorySupplementRepository(
