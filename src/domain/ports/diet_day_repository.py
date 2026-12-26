@@ -37,4 +37,4 @@ class DietDayRepository(ABC):
 
     @abstractmethod
     async def delete(self, diet_day_id: UUID) -> None:
-        """Its meals stay."""
+        """Its meals and its workout stay."""

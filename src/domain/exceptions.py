@@ -74,6 +74,13 @@ class EmptyDayError(InvalidInputError):
         super().__init__("A day needs at least one meal.")
 
 
+class MissingWorkoutError(InvalidInputError):
+    code = "missing_workout"
+
+    def __init__(self) -> None:
+        super().__init__("A day of this kind needs a workout.")
+
+
 class RepeatedMealError(InvalidInputError):
     code = "repeated_meal"
 

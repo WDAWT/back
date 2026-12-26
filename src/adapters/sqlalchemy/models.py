@@ -423,6 +423,8 @@ class DietDayRow(Base):
     meals: Mapped[list[DietDayMealRow]] = relationship(
         lazy="selectin", cascade="all, delete-orphan", passive_deletes=True
     )
+    # Not joined to the day: PostgreSQL cannot lock a row that may be missing.
+    workout: Mapped[WorkoutRow | None] = relationship(lazy="selectin", viewonly=True)
 
     __table_args__ = (
         CheckConstraint("name <> ''", name="name_not_empty"),

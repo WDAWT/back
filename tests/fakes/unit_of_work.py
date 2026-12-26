@@ -12,7 +12,7 @@ from src.domain.exceptions import (
     NotFoundError,
     UsernameTakenError,
 )
-from src.domain.model.diet_day import DayMeal, DietDay, in_order
+from src.domain.model.diet_day import DayMeal, DayWorkout, DietDay, in_order
 from src.domain.model.email_link import EmailLink, LinkPurpose
 from src.domain.model.feedback import (
     FeedbackCategory,
@@ -446,11 +446,17 @@ class InMemoryHealthEntryRepository(HealthEntryRepository):
 
 
 class InMemoryDietDayRepository(DietDayRepository):
-    """Reads the meals as they are now, like the real one."""
+    """Reads the meals and the workouts as they are now, like the real one."""
 
-    def __init__(self, diet_days: dict[UUID, DietDay], meals: InMemoryMealRepository) -> None:
+    def __init__(
+        self,
+        diet_days: dict[UUID, DietDay],
+        meals: InMemoryMealRepository,
+        workouts: InMemoryWorkoutRepository,
+    ) -> None:
         self._diet_days = diet_days
         self._meals = meals
+        self._workouts = workouts
 
     async def get(self, diet_day_id: UUID) -> DietDay | None:
         if diet_day_id not in self._diet_days:
@@ -488,8 +494,13 @@ class InMemoryDietDayRepository(DietDayRepository):
 
     async def _read(self, day: DietDay) -> DietDay:
         meals = {meal.id: meal for meal in await self._meals.hold([m.meal.id for m in day.meals])}
+        planned = day.workout
+        if planned is not None and planned.workout is not None:
+            planned = DayWorkout(planned.time, await self._workouts.get(planned.workout.id))
         return replace(
-            day, meals=in_order([DayMeal(each.time, meals[each.meal.id]) for each in day.meals])
+            day,
+            meals=in_order([DayMeal(each.time, meals[each.meal.id]) for each in day.meals]),
+            workout=planned,
         )
 
 
@@ -673,8 +684,9 @@ class InMemoryUnitOfWork(UnitOfWork):
         meals = InMemoryMealRepository(self._meals, self._foods, self._supplements, self._diet_days)
         self.meals = meals
         self._workouts = dict(self.saved_workouts)
-        self.workouts = InMemoryWorkoutRepository(self._workouts)
-        self.diet_days = InMemoryDietDayRepository(self._diet_days, meals)
+        workouts = InMemoryWorkoutRepository(self._workouts)
+        self.workouts = workouts
+        self.diet_days = InMemoryDietDayRepository(self._diet_days, meals, workouts)
         self._links, self._revoked = dict(self.saved_links), set(self.saved_revoked_links)
         self.email_links = InMemoryEmailLinkRepository(self._links, self._revoked)
         self._health_entries = dict(self.saved_health_entries)
