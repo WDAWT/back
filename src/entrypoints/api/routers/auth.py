@@ -1,15 +1,19 @@
 from http import HTTPStatus
 from urllib.parse import parse_qsl
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, BackgroundTasks, Request
 
+from src.domain.model.email_link import LinkPurpose
 from src.entrypoints.api.deps import CurrentUser, Services
 from src.entrypoints.api.errors import ErrorResponse
 from src.entrypoints.api.schemas.auth import (
+    ForgottenPasswordRequest,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
+    ResetPasswordRequest,
     TokensResponse,
+    VerifyEmailRequest,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -21,9 +25,18 @@ router = APIRouter(prefix="/auth", tags=["auth"])
     status_code=HTTPStatus.CREATED,
     responses={409: {"model": ErrorResponse}},
 )
-async def register(body: RegisterRequest, services: Services) -> TokensResponse:
+async def register(
+    body: RegisterRequest, services: Services, background: BackgroundTasks
+) -> TokensResponse:
+    """Also sends a link to confirm the address. The account works without waiting for it."""
     tokens = await services.auth.register(
         body.email, body.username, body.password.get_secret_value()
+    )
+    background.add_task(
+        services.email_links.send_link,
+        body.email,
+        LinkPurpose.EMAIL_VERIFICATION,
+        body.language,
     )
     return TokensResponse.of(tokens)
 
@@ -61,3 +74,48 @@ async def refresh(body: RefreshTokenRequest, services: Services) -> TokensRespon
 )
 async def logout(body: RefreshTokenRequest, _: CurrentUser, services: Services) -> None:
     await services.auth.logout(body.refresh_token.get_secret_value())
+
+
+@router.post(
+    "/forgotten-password",
+    summary="Receive a link to choose a new password",
+    status_code=HTTPStatus.NO_CONTENT,
+    responses={429: {"model": ErrorResponse}},
+)
+async def request_password_link(
+    body: ForgottenPasswordRequest, services: Services, background: BackgroundTasks
+) -> None:
+    """The answer is the same whether the address has an account or not.
+
+    The link works once, for one hour. An account receives 3 links an hour and 5 a day at most.
+    """
+    await services.email_links.check_request(body.email)
+    # After the answer: its delay must not reveal who has an account.
+    background.add_task(
+        services.email_links.send_link, body.email, LinkPurpose.PASSWORD_RESET, body.language
+    )
+
+
+@router.post(
+    "/reset-password",
+    summary="Choose a new password with the link",
+    status_code=HTTPStatus.NO_CONTENT,
+)
+async def reset_password(
+    body: ResetPasswordRequest, services: Services, background: BackgroundTasks
+) -> None:
+    """Logs out every device: log in again with the new password."""
+    user = await services.email_links.reset_password(
+        body.token.get_secret_value(), body.new_password.get_secret_value()
+    )
+    background.add_task(services.email_links.announce_new_password, user, body.language)
+
+
+@router.post(
+    "/verify-email",
+    summary="Confirm your e-mail address with the link",
+    status_code=HTTPStatus.NO_CONTENT,
+)
+async def verify_email(body: VerifyEmailRequest, services: Services) -> None:
+    """Works without logging in, because the link can be opened on another device."""
+    await services.email_links.verify_email(body.token.get_secret_value())

@@ -10,6 +10,7 @@ from src.domain.exceptions import (
     WrongCredentialsError,
     WrongPasswordError,
 )
+from src.domain.model.email_link import LinkPurpose
 from src.domain.model.token import (
     ACCESS_TOKEN_LIFETIME,
     REFRESH_TOKEN_LIFETIME,
@@ -92,6 +93,8 @@ class AuthService:
             now = self._clock.now()
             password_hash = await self._passwords.hash(new)
             await work.users.update(replace(user, password_hash=password_hash, updated_at=now))
+            # Someone else may have asked for a link.
+            await work.email_links.revoke_all(user_id, [LinkPurpose.PASSWORD_RESET], now)
             await work.refresh_tokens.revoke_all(user_id, now)
             tokens = await self._open_session(work, user_id)
             await work.commit()
@@ -123,13 +126,13 @@ class AuthService:
 
     async def _open_session(self, work: UnitOfWork, user_id: UUID) -> Tokens:
         now = self._clock.now()
-        refresh_token = self._tokens.create_refresh_token()
+        refresh_token = self._tokens.create_secret_token()
         await work.refresh_tokens.delete_expired(user_id, now)
         await work.refresh_tokens.add(
             RefreshToken(
                 id=uuid4(),
                 user_id=user_id,
-                token_hash=self._tokens.hash_refresh_token(refresh_token),
+                token_hash=self._tokens.hash_secret_token(refresh_token),
                 created_at=now,
                 expires_at=now + REFRESH_TOKEN_LIFETIME,
             )
@@ -141,5 +144,5 @@ class AuthService:
 
     async def _revoke(self, work: UnitOfWork, refresh_token: str) -> UUID | None:
         return await work.refresh_tokens.revoke(
-            self._tokens.hash_refresh_token(refresh_token), self._clock.now()
+            self._tokens.hash_secret_token(refresh_token), self._clock.now()
         )

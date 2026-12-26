@@ -2,7 +2,9 @@ from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.adapters.sqlalchemy.daily_email_repository import SqlAlchemyDailyEmailRepository
 from src.adapters.sqlalchemy.diet_day_repository import SqlAlchemyDietDayRepository
+from src.adapters.sqlalchemy.email_link_repository import SqlAlchemyEmailLinkRepository
 from src.adapters.sqlalchemy.food_repository import SqlAlchemyFoodRepository
 from src.adapters.sqlalchemy.meal_repository import SqlAlchemyMealRepository
 from src.adapters.sqlalchemy.notification_repository import SqlAlchemyNotificationRepository
@@ -27,6 +29,8 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.foods = SqlAlchemyFoodRepository(self._session)
         self.meals = SqlAlchemyMealRepository(self._session)
         self.diet_days = SqlAlchemyDietDayRepository(self._session)
+        self.email_links = SqlAlchemyEmailLinkRepository(self._session)
+        self.daily_emails = SqlAlchemyDailyEmailRepository(self._session)
         return self
 
     async def __aexit__(self, *error: object) -> None:

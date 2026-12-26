@@ -16,6 +16,7 @@ from src.domain.exceptions import (
     ForbiddenError,
     InvalidInputError,
     NotFoundError,
+    TooManyRequestsError,
 )
 
 STATUS_BY_ERROR: dict[type[DomainError], HTTPStatus] = {
@@ -24,6 +25,7 @@ STATUS_BY_ERROR: dict[type[DomainError], HTTPStatus] = {
     ForbiddenError: HTTPStatus.FORBIDDEN,
     NotFoundError: HTTPStatus.NOT_FOUND,
     ConflictError: HTTPStatus.CONFLICT,
+    TooManyRequestsError: HTTPStatus.TOO_MANY_REQUESTS,
 }
 
 

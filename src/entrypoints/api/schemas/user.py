@@ -69,6 +69,7 @@ class MyProfile(BaseModel):
     avatar_url: str | None
     background_url: str | None
     email: str
+    email_verified: bool = Field(description="Whether you used a link received at this address")
     roles: list[Role]
     restock_reminders_enabled: bool
     created_at: datetime
@@ -85,6 +86,7 @@ class MyProfile(BaseModel):
             avatar_url=images.url(user.avatar_key),
             background_url=images.url(user.background_key),
             email=user.email,
+            email_verified=user.email_verified_at is not None,
             roles=sorted(user.roles),
             restock_reminders_enabled=user.restock_reminders_enabled,
             created_at=user.created_at,

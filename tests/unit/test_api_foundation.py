@@ -14,6 +14,7 @@ from src.domain.exceptions import (
     ForbiddenError,
     InvalidInputError,
     NotFoundError,
+    TooManyRequestsError,
 )
 from src.entrypoints.api.app import create_app
 
@@ -53,6 +54,7 @@ async def test_live_returns_the_version(client: httpx.AsyncClient) -> None:
         (ForbiddenError("m"), 403, "forbidden"),
         (NotFoundError("m"), 404, "not_found"),
         (ConflictError("m"), 409, "conflict"),
+        (TooManyRequestsError("m"), 429, "too_many_requests"),
         (DomainError("m"), 400, "domain_error"),
         (SupplementNotFoundError("m"), 404, "supplement_not_found"),
     ],

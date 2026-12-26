@@ -39,6 +39,12 @@ class SqlAlchemyUserRepository(SqlAlchemyRepository[User, UserRow], UserReposito
         row = await self._session.scalar(select(UserRow).where(UserRow.email == email))
         return None if row is None else self._to_entity(row)
 
+    async def get_by_username(self, username: str) -> User | None:
+        row = await self._session.scalar(
+            select(UserRow).where(func.lower(UserRow.username) == func.lower(username))
+        )
+        return None if row is None else self._to_entity(row)
+
     async def get_all(self, user_ids: Collection[UUID]) -> list[User]:
         rows = await self._session.scalars(select(UserRow).where(UserRow.id.in_(user_ids)))
         return [self._to_entity(row) for row in rows]
@@ -71,6 +77,7 @@ class SqlAlchemyUserRepository(SqlAlchemyRepository[User, UserRow], UserReposito
             avatar_key=entity.avatar_key,
             background_key=entity.background_key,
             restock_reminders_enabled=entity.restock_reminders_enabled,
+            email_verified_at=entity.email_verified_at,
             created_at=entity.created_at,
             updated_at=entity.updated_at,
         )
@@ -85,6 +92,7 @@ class SqlAlchemyUserRepository(SqlAlchemyRepository[User, UserRow], UserReposito
             avatar_key=row.avatar_key,
             background_key=row.background_key,
             restock_reminders_enabled=row.restock_reminders_enabled,
+            email_verified_at=row.email_verified_at,
             created_at=row.created_at,
             updated_at=row.updated_at,
         )

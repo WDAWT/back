@@ -6,12 +6,14 @@ from src.adapters.pillow.image_converter import PillowImageConverter
 from src.adapters.s3.image_storage import S3ImageStorage
 from src.adapters.security.password_hasher import Argon2PasswordHasher
 from src.adapters.security.token_provider import JwtTokenProvider
+from src.adapters.smtp.mailer import SmtpMailer
 from src.adapters.sqlalchemy.database import Database
 from src.adapters.system_clock import SystemClock
 from src.config import Settings
 from src.domain.ports.image_storage import ImageStorage
 from src.domain.services.auth import AuthService
 from src.domain.services.diet_days import DietDayService
+from src.domain.services.email_links import EmailLinkService
 from src.domain.services.foods import FoodService
 from src.domain.services.images import ImageService
 from src.domain.services.meals import MealService
@@ -27,6 +29,7 @@ class Container:
     settings: Settings
     database: Database
     auth: AuthService
+    email_links: EmailLinkService
     image_storage: ImageStorage
     images: ImageService
     users: UserService
@@ -45,14 +48,28 @@ def build_container(settings: Settings) -> Container:
     image_storage = build_image_storage(settings)
     images = ImageService(image_storage, PillowImageConverter())
     clock = SystemClock()
+    passwords = Argon2PasswordHasher()
+    tokens = JwtTokenProvider(settings.jwt_secret.get_secret_value())
     return Container(
         settings=settings,
         database=database,
         auth=AuthService(
+            unit_of_work=database.unit_of_work, passwords=passwords, tokens=tokens, clock=clock
+        ),
+        email_links=EmailLinkService(
             unit_of_work=database.unit_of_work,
-            passwords=Argon2PasswordHasher(),
-            tokens=JwtTokenProvider(settings.jwt_secret.get_secret_value()),
+            passwords=passwords,
+            tokens=tokens,
+            mailer=SmtpMailer(
+                host=settings.smtp_host,
+                port=settings.smtp_port,
+                security=settings.smtp_security,
+                username=settings.smtp_username.get_secret_value(),
+                password=settings.smtp_password.get_secret_value(),
+                sender=settings.email_from,
+            ),
             clock=clock,
+            site_url=str(settings.site_url),
         ),
         image_storage=image_storage,
         images=images,
