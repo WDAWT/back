@@ -5,7 +5,8 @@ from sqlalchemy import func, select
 from src.adapters.sqlalchemy.meal_repository import to_meal
 from src.adapters.sqlalchemy.models import DietDayMealRow, DietDayRow
 from src.adapters.sqlalchemy.repository import SqlAlchemyRepository
-from src.domain.model.diet_day import DayMeal, DietDay, in_order
+from src.adapters.sqlalchemy.workout_repository import to_workout
+from src.domain.model.diet_day import DayKind, DayMeal, DayWorkout, DietDay, in_order
 from src.domain.ports.diet_day_repository import DietDayRepository
 
 # The id only separates two days that would have the same position, or were created together.
@@ -47,12 +48,16 @@ class SqlAlchemyDietDayRepository(SqlAlchemyRepository[DietDay, DietDayRow], Die
         return [self._to_entity(row) for row in rows]
 
     def _to_row(self, entity: DietDay) -> DietDayRow:
+        planned = entity.workout
         return DietDayRow(
             id=entity.id,
             owner_id=entity.owner_id,
             name=entity.name,
             description=entity.description,
             position=entity.position,
+            kind=entity.kind,
+            workout_id=None if planned is None or planned.workout is None else planned.workout.id,
+            workout_time=None if planned is None else planned.time,
             created_at=entity.created_at,
             updated_at=entity.updated_at,
             meals=[
@@ -68,6 +73,12 @@ class SqlAlchemyDietDayRepository(SqlAlchemyRepository[DietDay, DietDayRow], Die
             name=row.name,
             description=row.description,
             position=row.position,
+            kind=DayKind(row.kind),
+            workout=None
+            if row.workout_time is None
+            else DayWorkout(
+                row.workout_time, None if row.workout is None else to_workout(row.workout)
+            ),
             created_at=row.created_at,
             updated_at=row.updated_at,
             meals=in_order([DayMeal(each.meal_time, to_meal(each.meal)) for each in row.meals]),

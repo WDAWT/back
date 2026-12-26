@@ -14,6 +14,7 @@ from src.adapters.sqlalchemy.refresh_token_repository import SqlAlchemyRefreshTo
 from src.adapters.sqlalchemy.restock_repository import SqlAlchemyRestockRepository
 from src.adapters.sqlalchemy.supplement_repository import SqlAlchemySupplementRepository
 from src.adapters.sqlalchemy.user_repository import SqlAlchemyUserRepository
+from src.adapters.sqlalchemy.workout_repository import SqlAlchemyWorkoutRepository
 from src.domain.ports.unit_of_work import UnitOfWork
 
 
@@ -30,6 +31,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.notifications = SqlAlchemyNotificationRepository(self._session)
         self.foods = SqlAlchemyFoodRepository(self._session)
         self.meals = SqlAlchemyMealRepository(self._session)
+        self.workouts = SqlAlchemyWorkoutRepository(self._session)
         self.diet_days = SqlAlchemyDietDayRepository(self._session)
         self.email_links = SqlAlchemyEmailLinkRepository(self._session)
         self.daily_emails = SqlAlchemyDailyEmailRepository(self._session)

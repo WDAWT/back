@@ -196,7 +196,12 @@ Put nothing after the API, neither a later wave nor a `PostSync` hook: Argo CD w
 
 To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
 
-To go back from v0.4 to v0.3.0, there are two ways:
+To go back from v0.5 to v0.4.0, there are two ways:
+
+- **Keep the workouts**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. While it runs, a training day looks like an empty day, and its owner can add meals to it. The days keep their kind and their workout until v0.5 is back.
+- **Undo the schema**: `alembic downgrade 5b7e20c4d1f8`, with the v0.5 image. This deletes every workout, and every day only keeps its meals.
+
+To go back from v0.4 to v0.3.0, there are two ways too:
 
 - **Keep the health entries**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. The entries and their settings wait until v0.4 is back.
 - **Undo the schema**: `alembic downgrade 3f0a1c7be942`, with the v0.4 image. This deletes every health entry.

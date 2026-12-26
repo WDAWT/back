@@ -44,13 +44,13 @@ Leaving the block without `commit`, because of an error or an oversight, saves n
 
 To change something, a use case first reads it with `lock`. A simultaneous change waits for the end of this transaction, then starts from its result, so neither overwrites the other. `lock` raises `NotFoundError` if the row does not exist, or not any more.
 
-To read something and the right to read it, a use case starts with `snapshot`: everything it reads is then as it was at one same moment.
+A use case starts with `snapshot` when what it reads takes several queries that must agree, such as something and the right to read it, or a workout and its tasks: everything it reads is then as it was at one same moment.
 
-To lock several rows, start with the user, then the supplement, the restock, the food, the meal, the diet day, the feedback post and its votes, the health entry, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
+To lock several rows, start with the user, then the supplement, the restock, the food, the meal, the workout, the diet day, the feedback post and its votes, the health entry, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
 
 Changing or deleting something that a meal or a day contains starts with the lock of its owner. Deleting a food also deletes its rows in the meals: without this lock, a meal saved at the same time could write them again.
 
-A use case that relies on a row without changing it calls `hold` instead: the row can neither change nor disappear before the end of the transaction, but several transactions can hold it together. A meal holds its foods and supplements this way, so that no unit changes at the same time. `hold` leaves out the rows that do not exist: the use case decides what it means.
+A use case that relies on a row without changing it calls `hold` instead: the row can neither change nor disappear before the end of the transaction, but several transactions can hold it together. A meal holds its foods and supplements this way, so that no unit changes at the same time, and a day holds its meals and its workout. `hold` leaves out the rows that do not exist: the use case decides what it means.
 
 `lock` does not refresh a row that the same unit of work already read. Read it with `lock` first, or in another unit of work.
 
@@ -192,15 +192,43 @@ Recording a purchase locks its supplement, and so does changing the unit. Of two
 
 Nobody edits the catalogue, not even an admin. The food of someone else can appear in a public meal, but no search shows it, and nobody else can use it.
 
-## Meals and diet days
+## Meals
 
-A meal is read together with its foods and supplements, and a day with its meals. Their totals are properties of the domain (`Meal.totals`, `DietDay.totals`), computed at each read as [Database](database.md#nutrition) describes.
+A meal is read together with its foods and supplements, and a day with its meals and its workout. Their totals are properties of the domain (`Meal.totals`, `DietDay.totals`), computed at each read as [Database](database.md#nutrition) describes.
 
 Everyone can read them. A meal shows the name, the image, the unit and the nutrition of its supplements, never their doses or their stock. An admin can delete a meal or a day, but not edit it.
 
 A list sent in a `PATCH`, such as `foods`, replaces the whole list. When a list is not sent, it is not checked again: a meal that lost its last food can still be renamed.
 
 What a meal or a day refers to comes in the body of the request, so an unknown food answers 422 and not 404. The answer is the same for the food of someone else, which stays private.
+
+## Workouts
+
+A workout is made of tasks, and each task has a `TrainingMethod`. `WorkoutTask.cleaned` checks what this method allows: how many exercises, how many sets, and where the rest is, as [Database](database.md#workout_sets) describes. The six methods share one shape in the API and in the tables, so a new method takes no new table: only a new value in `TrainingMethod`, in `_MADE_OF` and in a `CHECK`. One that groups exercises also goes in `is_group` and in the `CHECK` on the rounds.
+
+Everyone can read a workout. Only its owner edits it, and an admin can delete it.
+
+A workout is saved whole, so an error names the task that caused it: `Task 2. The number of exercises must be 2.` The front end checks the same rules first, so its users rarely see it.
+
+New tasks replace the former ones, which are deleted first. A list that changes nothing writes nothing. The tasks and the exercises have identifiers in the database, but the API does not give them: they do not survive a change.
+
+A workout takes four queries to read, and all its tasks can be replaced between two of them. This is why it is read in a `snapshot`, like the days.
+
+## Days
+
+The `kind` of a day decides what it contains:
+
+| `kind` | Meals | Workout |
+|---|---|---|
+| `diet` (OFF) | at least one | none |
+| `diet_and_training` (ON) | at least one | one |
+| `training` | none | one |
+
+- The kind is `diet` when a request to create a day does not send it, like the front ends older than v0.5.
+- Changing the kind drops nothing silently. The request empties what the new kind cannot have, with `"meals": []` or `"workout": null`. Otherwise, it is refused.
+- The meals and the workout are only checked when they are sent, or when the kind changes. A day that lost its last meal or its workout can still be renamed and moved.
+- When a workout is deleted, its days keep their kind and their time. The answer is then `"workout": {"time": "18:30", "workout": null}`, which is not the `"workout": null` of a `diet` day.
+- The days that hold a workout are not locked when it changes: they read it as it is.
 
 A new day comes last. `PUT /users/me/diet-days/order` receives all the days in their new order, and refuses a list that misses one: it was made before another change. Creating a day locks its owner, so two days created together never get the same position.
 

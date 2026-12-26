@@ -1,4 +1,4 @@
-"""Diet days through the API, on the real database."""
+"""The days through the API, on the real database: their meals and their workout."""
 
 import asyncio
 from collections.abc import AsyncIterator
@@ -9,7 +9,8 @@ from uuid import uuid4
 import httpx
 import pytest
 
-from tests.integration.helpers import SKYR, Headers, add, bearer, register
+from src.container import Container
+from tests.integration.helpers import SKYR, Headers, add, bearer, before_reading, register
 
 API = "/api/v1"
 DAYS = f"{API}/diet-days"
@@ -38,6 +39,35 @@ async def add_day(client: httpx.AsyncClient, owner: Headers, name: str = "Traini
     return await add(client, owner, "diet-days", name=name, meals=meals)
 
 
+SQUATS: dict[str, Any] = {
+    "method": "classic",
+    "rounds": None,
+    "rest_seconds": None,
+    "exercises": [
+        {"name": "Squat", "sets": [{"weight_kg": 80, "reps": 10, "rest_seconds": 120}] * 4}
+    ],
+}
+
+
+async def add_workout(client: httpx.AsyncClient, owner: Headers, name: str = "Legs") -> Any:
+    return await add(client, owner, "workouts", name=name, tasks=[SQUATS])
+
+
+def do(time: str, workout: dict[str, Any]) -> dict[str, Any]:
+    return {"time": time, "workout_id": workout["id"]}
+
+
+async def made_of(client: httpx.AsyncClient, owner: Headers) -> dict[str, dict[str, Any]]:
+    """What to send for each kind of day, with the same meal and the same workout."""
+    meals = [at("08:00", await add_meal(client, owner))]
+    workout = do("18:30", await add_workout(client, owner))
+    return {
+        "diet": {"kind": "diet", "meals": meals, "workout": None},
+        "diet_and_training": {"kind": "diet_and_training", "meals": meals, "workout": workout},
+        "training": {"kind": "training", "meals": [], "workout": workout},
+    }
+
+
 async def names(client: httpx.AsyncClient, user: Headers) -> list[str]:
     return [day["name"] for day in (await client.get(MY_DAYS, headers=user)).json()]
 
@@ -61,6 +91,9 @@ async def test_a_day_and_what_it_brings(client: httpx.AsyncClient, alice: Header
         "name": "Training day",
         "description": "Monday",
         "created_at": day["created_at"],
+        # The kind was not sent, like the front end of the previous version.
+        "kind": "diet",
+        "workout": None,
         "meals": [
             {"time": "08:00", "meal": breakfast},
             {"time": "16:30", "meal": breakfast},
@@ -79,6 +112,151 @@ async def test_a_day_and_what_it_brings(client: httpx.AsyncClient, alice: Header
     # Diet days are public.
     assert (await client.get(path(day))).json() == day
     assert (await client.get(f"{API}/users/{day['owner_id']}/diet-days")).json() == [day]
+
+
+async def test_the_kinds_of_days(client: httpx.AsyncClient, alice: Headers) -> None:
+    bodies = await made_of(client, alice)
+    [meal] = (await client.get(f"{API}/users/me/meals", headers=alice)).json()
+    [workout] = (await client.get(f"{API}/users/me/workouts", headers=alice)).json()
+
+    days = [await add(client, alice, "diet-days", name=kind, **bodies[kind]) for kind in bodies]
+
+    meals = [{"time": "08:00", "meal": meal}]
+    planned = {"time": "18:30", "workout": workout}
+    assert [(day["kind"], day["meals"], day["workout"]) for day in days] == [
+        ("diet", meals, None),
+        ("diet_and_training", meals, planned),
+        ("training", [], planned),
+    ]
+    assert [day["totals"]["energy_kcal"] for day in days] == [meal["totals"]["energy_kcal"]] * 2 + [
+        0
+    ]
+    # Every answer that contains a day gives them, to everyone.
+    ids = [day["id"] for day in days]
+    assert [(await client.get(path(day))).json() for day in days] == days
+    assert (await client.get(MY_DAYS, headers=alice)).json() == days
+    assert (await client.get(f"{API}/users/{meal['owner_id']}/diet-days")).json() == days
+    ordered = await client.put(ORDER, json={"diet_day_ids": ids[::-1]}, headers=alice)
+    assert ordered.json() == days[::-1]
+    latest = (await client.get(DAYS)).json()
+    assert [{key: day[key] for key in days[0]} for day in latest] == days[::-1]
+
+
+async def test_a_day_takes_another_kind(client: httpx.AsyncClient, alice: Headers) -> None:
+    bodies = await made_of(client, alice)
+    expected = {
+        kind: await add(client, alice, "diet-days", name="Day", **body)
+        for kind, body in bodies.items()
+    }
+    day = expected["diet"]
+
+    # Each kind from each other.
+    for kind in ("diet_and_training", "training", "diet", "training", "diet_and_training", "diet"):
+        changed = await client.patch(path(day), json=bodies[kind], headers=alice)
+
+        own = {key: day[key] for key in ("id", "created_at")}
+        assert changed.json() == expected[kind] | own
+        assert (await client.get(path(day))).json() == changed.json()
+
+
+async def test_the_workout_of_a_day_changes_alone(
+    client: httpx.AsyncClient, alice: Headers
+) -> None:
+    body = (await made_of(client, alice))["diet_and_training"]
+    day = await add(client, alice, "diet-days", name="Day", **body)
+    push = await add_workout(client, alice, "Push")
+
+    renamed = await client.patch(path(day), json={"name": "Friday"}, headers=alice)
+    moved = await client.patch(path(day), json={"workout": do("07:00", push)}, headers=alice)
+    # The workout changes in the days that hold it.
+    await client.patch(f"{API}/workouts/{push['id']}", json={"name": "Heavy"}, headers=alice)
+
+    assert renamed.json() == day | {"name": "Friday"}
+    assert moved.json() == renamed.json() | {"workout": {"time": "07:00", "workout": push}}
+    heavy = {"time": "07:00", "workout": push | {"name": "Heavy"}}
+    assert (await client.get(path(day))).json() == renamed.json() | {"workout": heavy}
+
+
+@pytest.mark.parametrize(
+    ("kind", "changes", "code"),
+    [
+        ("diet_and_training", {"workout": None}, "missing_workout"),
+        ("diet_and_training", {"meals": []}, "empty_day"),
+        ("training", {"workout": None}, "missing_workout"),
+        ("training", {"meals": "of a diet day"}, "invalid_input"),
+        ("diet", {"workout": "of a training day"}, "invalid_input"),
+        ("training", {"kind": "rest"}, "validation_error"),
+        ("training", {"kind": None}, "validation_error"),
+        (
+            "training",
+            {"workout": {"time": "24:00", "workout_id": str(uuid4())}},
+            "validation_error",
+        ),
+        ("training", {"workout": {"time": "18:00"}}, "validation_error"),
+        ("training", {"workout": {"time": "18:00", "workout_id": None}}, "validation_error"),
+    ],
+    ids=lambda value: str(value)[:50],
+)
+async def test_what_a_kind_of_day_cannot_contain(
+    client: httpx.AsyncClient, alice: Headers, kind: str, changes: dict[str, Any], code: str
+) -> None:
+    bodies = await made_of(client, alice)
+    if changes.get("meals"):
+        changes = {"meals": bodies["diet"]["meals"]}
+    if changes.get("workout") == "of a training day":
+        changes = {"workout": bodies["training"]["workout"]}
+    day = await add(client, alice, "diet-days", name="Day", **bodies[kind])
+
+    adding = await client.post(DAYS, json={"name": "Day"} | bodies[kind] | changes, headers=alice)
+    editing = await client.patch(path(day), json=changes, headers=alice)
+
+    assert [(r.status_code, r.json()["code"]) for r in (adding, editing)] == [(422, code)] * 2
+    assert (await client.get(MY_DAYS, headers=alice)).json() == [day]
+
+
+async def test_a_day_only_takes_your_own_workouts(
+    client: httpx.AsyncClient, alice: Headers, bob: Headers
+) -> None:
+    body = (await made_of(client, alice))["training"]
+    day = await add(client, alice, "diet-days", name="Day", **body)
+
+    answers = []
+    for workout in (await add_workout(client, bob), {"id": str(uuid4())}):
+        wrong = {"workout": do("18:00", workout)}
+        answers += [
+            await client.post(DAYS, json={"name": "Day"} | body | wrong, headers=alice),
+            await client.patch(path(day), json=wrong, headers=alice),
+        ]
+
+    assert {answer.status_code for answer in answers} == {422}
+    [refused] = {answer.text for answer in answers}
+    assert "invalid_input" in refused
+    assert (await client.get(MY_DAYS, headers=alice)).json() == [day]
+
+
+@pytest.mark.parametrize("kind", ["diet_and_training", "training"])
+async def test_a_day_outlives_its_workout(
+    client: httpx.AsyncClient, alice: Headers, kind: str
+) -> None:
+    bodies = await made_of(client, alice)
+    day = await add(client, alice, "diet-days", name="Day", **bodies[kind])
+    [workout] = (await client.get(f"{API}/users/me/workouts", headers=alice)).json()
+
+    deleted = await client.delete(f"{API}/workouts/{workout['id']}", headers=alice)
+    left = (await client.get(path(day))).json()
+    renamed = await client.patch(path(day), json={"name": "Friday"}, headers=alice)
+    ordered = await client.put(ORDER, json={"diet_day_ids": [day["id"]]}, headers=alice)
+    same = await client.patch(path(day), json={"kind": kind}, headers=alice)
+    push = await add_workout(client, alice, "Push")
+    chosen = await client.patch(path(day), json={"workout": do("18:30", push)}, headers=alice)
+
+    assert deleted.status_code == 204
+    assert left == day | {"workout": {"time": "18:30", "workout": None}}
+    assert renamed.json() == left | {"name": "Friday"}
+    assert ordered.json() == [renamed.json()]
+    assert same.json() == renamed.json()
+    assert chosen.json() == renamed.json() | {"workout": {"time": "18:30", "workout": push}}
+    assert (await client.delete(path(day), headers=alice)).status_code == 204
 
 
 async def test_editing_only_changes_what_is_sent(client: httpx.AsyncClient, alice: Headers) -> None:
@@ -263,14 +441,139 @@ async def test_a_meal_deleted_while_its_day_changes(
             await client.delete(path(day), headers=alice)
 
 
+async def test_a_workout_deleted_while_its_day_changes(
+    client: httpx.AsyncClient, alice: Headers
+) -> None:
+    """Whichever request comes first, both succeed and the workout is gone.
+
+    Except for a day that asks for it once it is gone.
+    """
+    meal = await add_meal(client, alice)
+    for change in ("rename", "reorder", "delete", "choose") * 8:
+        legs = await add_workout(client, alice)
+        body = {
+            "kind": "diet_and_training",
+            "meals": [at("08:00", meal)],
+            "workout": do("18:00", legs),
+        }
+        first, second = [
+            await add(client, alice, "diet-days", name=name, **body) for name in ("1", "2")
+        ]
+        order = {"diet_day_ids": [second["id"], first["id"]]}
+        choice = {"workout": do("07:00", legs)}
+        requests: dict[str, dict[str, Any]] = {
+            "rename": {"method": "PATCH", "url": path(first), "json": {"name": "3"}},
+            "reorder": {"method": "PUT", "url": ORDER, "json": order},
+            "delete": {"method": "DELETE", "url": path(first)},
+            "choose": {"method": "PATCH", "url": path(first), "json": choice},
+        }
+        changed, deleted = await asyncio.gather(
+            client.request(**requests[change], headers=alice),
+            client.delete(f"{API}/workouts/{legs['id']}", headers=alice),
+        )
+
+        assert deleted.status_code == 204, deleted.text
+        if change == "choose" and not changed.is_success:
+            assert (changed.status_code, changed.json()["code"]) == (422, "invalid_input")
+        else:
+            assert changed.is_success, changed.text
+        for day in (await client.get(MY_DAYS, headers=alice)).json():
+            assert day["workout"]["workout"] is None
+            await client.delete(path(day), headers=alice)
+
+
+@pytest.mark.parametrize("route", ["one", "all", "latest"])
+@pytest.mark.parametrize("table", ["diet_day_meals", "workouts", "workout_sets"])
+async def test_a_day_that_changes_while_it_is_read(
+    client: httpx.AsyncClient, alice: Headers, container: Container, table: str, route: str
+) -> None:
+    bodies = await made_of(client, alice)
+    day = await add(client, alice, "diet-days", name="Day", **bodies["diet_and_training"])
+    urls = {"one": path(day), "all": f"{API}/users/{day['owner_id']}/diet-days", "latest": DAYS}
+
+    async def change() -> None:
+        changed = await client.patch(path(day), json=bodies["diet"], headers=alice)
+        assert changed.status_code == 200, changed.text
+        workout = day["workout"]["workout"]
+        deleted = await client.delete(f"{API}/workouts/{workout['id']}", headers=alice)
+        assert deleted.status_code == 204, deleted.text
+
+    left = before_reading(container, table, change)
+    answer = (await client.get(urls[route])).json()
+
+    assert not left
+    # As it was when the request started, and not half of each version.
+    [read] = [answer] if route == "one" else answer
+    assert {key: read[key] for key in day} == day
+
+
+@pytest.mark.parametrize("change", ["edit", "delete"])
+@pytest.mark.parametrize("request_name", ["reorder", "edit"])
+async def test_a_workout_that_changes_while_its_day_changes(
+    client: httpx.AsyncClient,
+    alice: Headers,
+    container: Container,
+    request_name: str,
+    change: str,
+) -> None:
+    """The change of the workout waits until the day is saved: the answer never mixes them."""
+    body = (await made_of(client, alice))["training"]
+    day = await add(client, alice, "diet-days", name="Day", **body)
+    workout = f"{API}/workouts/{day['workout']['workout']['id']}"
+    other = [SQUATS | {"exercises": [{"name": "Dips", "sets": SQUATS["exercises"][0]["sets"][:1]}]}]
+    changes: list[asyncio.Task[httpx.Response]] = []
+
+    async def interrupt() -> None:
+        request = (
+            client.patch(workout, json={"tasks": other}, headers=alice)
+            if change == "edit"
+            else client.delete(workout, headers=alice)
+        )
+        changes.append(asyncio.create_task(request))
+        # Long enough to be over if it did not wait.
+        await asyncio.wait(changes, timeout=0.5)
+        assert not changes[0].done()
+
+    if request_name == "reorder":
+        left = before_reading(container, "workout_exercises", interrupt)
+        answer = await client.put(ORDER, json={"diet_day_ids": [day["id"]]}, headers=alice)
+        assert answer.json() == [day]
+    else:
+        # The first time, only to check whose day it is.
+        left = before_reading(container, "workout_exercises", interrupt, nth=2)
+        answer = await client.patch(path(day), json={"name": "Friday"}, headers=alice)
+        assert answer.json() == day | {"name": "Friday"}
+
+    assert not left
+    assert (await changes[0]).is_success
+    after = (await client.get(path(day))).json()["workout"]["workout"]
+    assert after == (day["workout"]["workout"] | {"tasks": other} if change == "edit" else None)
+
+
+async def test_an_account_deleted_while_the_latest_days_are_read(
+    client: httpx.AsyncClient, alice: Headers, container: Container
+) -> None:
+    day = await add_day(client, alice)
+
+    async def leave() -> None:
+        assert (await client.delete(f"{API}/users/me", headers=alice)).status_code == 204
+
+    left = before_reading(container, "users", leave)
+    [read] = (await client.get(DAYS)).json()
+
+    assert not left
+    assert (read["id"], read["owner"]["id"]) == (day["id"], day["owner_id"])
+    assert (await client.get(DAYS)).json() == []
+
+
 async def test_an_account_deleted_while_its_days_change(client: httpx.AsyncClient) -> None:
     for n in range(15):
         user = bearer(await register(client, f"User{n}"))
         meals = [await add_meal(client, user) for _ in range(3)]
         planned = [at(f"{hour:02}:00", meal) for hour, meal in enumerate(meals * 3)]
-        days = [
-            await add(client, user, "diet-days", name=name, meals=planned) for name in ("1", "2")
-        ]
+        legs = await add_workout(client, user)
+        body = {"kind": "diet_and_training", "meals": planned, "workout": do("18:00", legs)}
+        days = [await add(client, user, "diet-days", name=name, **body) for name in ("1", "2")]
 
         deleted, *others = await asyncio.gather(
             client.delete(f"{API}/users/me", headers=user),
@@ -278,6 +581,7 @@ async def test_an_account_deleted_while_its_days_change(client: httpx.AsyncClien
             client.delete(path(days[1]), headers=user),
             client.patch(f"{API}/meals/{meals[0]['id']}", json={"name": "New"}, headers=user),
             client.delete(f"{API}/meals/{meals[1]['id']}", headers=user),
+            client.delete(f"{API}/workouts/{legs['id']}", headers=user),
         )
 
         assert deleted.status_code == 204, deleted.text

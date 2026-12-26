@@ -24,6 +24,7 @@ from src.domain.services.reminders import ReminderService
 from src.domain.services.restocks import RestockService
 from src.domain.services.supplements import SupplementService
 from src.domain.services.users import UserService
+from src.domain.services.workouts import WorkoutService
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,7 @@ class Container:
     restocks: RestockService
     foods: FoodService
     meals: MealService
+    workouts: WorkoutService
     diet_days: DietDayService
     feedback: FeedbackService
     health_entries: HealthEntryService
@@ -82,6 +84,7 @@ def build_container(settings: Settings) -> Container:
         restocks=RestockService(database.unit_of_work, clock),
         foods=FoodService(database.unit_of_work, clock),
         meals=MealService(database.unit_of_work, clock),
+        workouts=WorkoutService(database.unit_of_work, clock),
         diet_days=DietDayService(database.unit_of_work, clock),
         feedback=FeedbackService(unit_of_work=database.unit_of_work, clock=clock),
         health_entries=HealthEntryService(unit_of_work=database.unit_of_work, clock=clock),

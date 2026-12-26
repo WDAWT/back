@@ -13,6 +13,7 @@ from src.domain.ports.refresh_token_repository import RefreshTokenRepository
 from src.domain.ports.restock_repository import RestockRepository
 from src.domain.ports.supplement_repository import SupplementRepository
 from src.domain.ports.user_repository import UserRepository
+from src.domain.ports.workout_repository import WorkoutRepository
 
 
 class UnitOfWork(ABC):
@@ -33,6 +34,7 @@ class UnitOfWork(ABC):
     notifications: NotificationRepository
     foods: FoodRepository
     meals: MealRepository
+    workouts: WorkoutRepository
     diet_days: DietDayRepository
     email_links: EmailLinkRepository
     daily_emails: DailyEmailRepository
