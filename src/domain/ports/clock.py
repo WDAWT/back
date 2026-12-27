@@ -5,6 +5,10 @@ from zoneinfo import ZoneInfo
 PARIS = ZoneInfo("Europe/Paris")
 
 
+def day_in_france(moment: datetime) -> date:
+    return moment.astimezone(PARIS).date()
+
+
 class Clock(ABC):
     @abstractmethod
     def now(self) -> datetime:
@@ -12,4 +16,4 @@ class Clock(ABC):
 
     def today(self) -> date:
         """The date in France, which changes one or two hours before the UTC one."""
-        return self.now().astimezone(PARIS).date()
+        return day_in_france(self.now())

@@ -10,6 +10,7 @@ from src.domain.ports.health_entry_repository import HealthEntryRepository
 from src.domain.ports.meal_repository import MealRepository
 from src.domain.ports.notification_repository import NotificationRepository
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
+from src.domain.ports.restock_calendar_repository import RestockCalendarRepository
 from src.domain.ports.restock_repository import RestockRepository
 from src.domain.ports.supplement_repository import SupplementRepository
 from src.domain.ports.user_repository import UserRepository
@@ -31,6 +32,7 @@ class UnitOfWork(ABC):
     refresh_tokens: RefreshTokenRepository
     supplements: SupplementRepository
     restocks: RestockRepository
+    restock_calendars: RestockCalendarRepository
     notifications: NotificationRepository
     foods: FoodRepository
     meals: MealRepository

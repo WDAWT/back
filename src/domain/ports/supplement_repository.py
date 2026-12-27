@@ -1,5 +1,6 @@
 from abc import ABC, abstractmethod
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
+from datetime import datetime
 from uuid import UUID
 
 from src.domain.model.supplement import Supplement
@@ -24,6 +25,10 @@ class SupplementRepository(ABC):
     @abstractmethod
     async def with_reminders(self) -> list[Supplement]:
         """Those of every user who wants to be warned before running out."""
+
+    @abstractmethod
+    async def mark_emailed(self, moments: Mapping[UUID, datetime | None]) -> None:
+        """Writes when an e-mail said to buy each of them again. `None` forgets it."""
 
     @abstractmethod
     async def add(self, supplement: Supplement) -> None: ...

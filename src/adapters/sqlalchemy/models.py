@@ -20,6 +20,7 @@ from sqlalchemy import (
     String,
     Time,
     UniqueConstraint,
+    false,
     func,
     true,
 )
@@ -63,6 +64,9 @@ class UserRow(Base):
     # version still creates accounts without knowing these columns.
     health_frequency: Mapped[str] = mapped_column(String(20), server_default="daily")
     health_shared: Mapped[bool] = mapped_column(server_default=true())
+    restock_emails_enabled: Mapped[bool] = mapped_column(server_default=false())
+    restock_email_days: Mapped[int] = mapped_column(server_default="30")
+    language: Mapped[str] = mapped_column(String(2), server_default="fr")
     # Empty until the owner opens the link sent to the address.
     email_verified_at: Mapped[datetime | None]
     created_at: Mapped[datetime]
@@ -75,6 +79,12 @@ class UserRow(Base):
             "cardinality(roles) >= 1 AND roles <@ ARRAY['user', 'admin']::varchar[]", name="roles"
         ),
         CheckConstraint("health_frequency IN ('daily', 'weekly')", name="health_frequency"),
+        CheckConstraint("restock_email_days BETWEEN 8 AND 365", name="restock_email_days"),
+        CheckConstraint("language IN ('fr', 'en')", name="language"),
+        CheckConstraint(
+            "NOT restock_emails_enabled OR email_verified_at IS NOT NULL",
+            name="restock_emails_verified",
+        ),
         # "Alice" and "alice" are the same username.
         Index("uq_users_username", func.lower(username), unique=True),
     )
@@ -110,6 +120,8 @@ class SupplementRow(Base):
     protein: Mapped[Decimal | None]
     fiber: Mapped[Decimal | None]
     fat: Mapped[Decimal | None]
+    # Empty until an e-mail says to buy it again, and once enough of it has been bought.
+    restock_emailed_at: Mapped[datetime | None]
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 
@@ -170,6 +182,21 @@ class RestockRow(Base):
     created_at: Mapped[datetime]
 
     __table_args__ = (CheckConstraint("quantity > 0", name="quantity_positive"),)
+
+
+class RestockCalendarRow(Base):
+    __tablename__ = "restock_calendars"
+
+    user_id: Mapped[UUID] = mapped_column(
+        ForeignKey("users.id", ondelete="CASCADE"), primary_key=True
+    )
+    # Readable, unlike the tokens of the other tables: every e-mail contains it again.
+    token: Mapped[str] = mapped_column(String(64), unique=True)
+    read_at: Mapped[datetime | None]
+    file_date: Mapped[date | None]
+    created_at: Mapped[datetime]
+
+    __table_args__ = (CheckConstraint("char_length(token) >= 32", name="token_length"),)
 
 
 class NotificationRow(Base):

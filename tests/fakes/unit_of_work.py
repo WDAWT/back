@@ -28,6 +28,7 @@ from src.domain.model.meal import Meal, MealFood, MealSupplement
 from src.domain.model.notification import Notification
 from src.domain.model.page import Page
 from src.domain.model.restock import Restock
+from src.domain.model.restock_calendar import RestockCalendar
 from src.domain.model.supplement import Supplement
 from src.domain.model.token import RefreshToken
 from src.domain.model.user import Profile, User
@@ -41,6 +42,7 @@ from src.domain.ports.health_entry_repository import HealthEntryRepository
 from src.domain.ports.meal_repository import MealRepository
 from src.domain.ports.notification_repository import NotificationRepository
 from src.domain.ports.refresh_token_repository import RefreshTokenRepository
+from src.domain.ports.restock_calendar_repository import RestockCalendarRepository
 from src.domain.ports.restock_repository import RestockRepository
 from src.domain.ports.supplement_repository import SupplementRepository
 from src.domain.ports.unit_of_work import UnitOfWork
@@ -72,6 +74,9 @@ class InMemoryUserRepository(UserRepository):
 
     async def get_by_email(self, email: str) -> User | None:
         return next((user for user in self._users.values() if user.email == email), None)
+
+    async def with_restock_emails(self) -> list[UUID]:
+        return [user.id for user in self._users.values() if user.restock_emails_enabled]
 
     async def add(self, user: User) -> None:
         for other in self._users.values():
@@ -183,6 +188,11 @@ class InMemorySupplementRepository(SupplementRepository):
             if self._users[each.owner_id].restock_reminders_enabled
         ]
 
+    async def mark_emailed(self, moments: Mapping[UUID, datetime | None]) -> None:
+        for supplement_id, moment in moments.items():
+            supplement = self._supplements[supplement_id]
+            self._supplements[supplement_id] = replace(supplement, restock_emailed_at=moment)
+
     async def add(self, supplement: Supplement) -> None:
         self._supplements[supplement.id] = supplement
 
@@ -239,6 +249,28 @@ class InMemoryRestockRepository(RestockRepository):
 
     async def delete(self, restock_id: UUID) -> None:
         self._restocks.pop(restock_id, None)
+
+
+class InMemoryRestockCalendarRepository(RestockCalendarRepository):
+    def __init__(self, calendars: dict[UUID, RestockCalendar]) -> None:
+        self._calendars = calendars
+
+    async def get(self, user_id: UUID) -> RestockCalendar | None:
+        return self._calendars.get(user_id)
+
+    async def get_by_token(self, token: str) -> RestockCalendar | None:
+        return next((each for each in self._calendars.values() if each.token == token), None)
+
+    async def lock(self, user_id: UUID) -> RestockCalendar:
+        if user_id not in self._calendars:
+            raise NotFoundError("Calendar not found")
+        return self._calendars[user_id]
+
+    async def add(self, calendar: RestockCalendar) -> None:
+        self._calendars[calendar.user_id] = calendar
+
+    async def update(self, calendar: RestockCalendar) -> None:
+        self._calendars[calendar.user_id] = calendar
 
 
 class InMemoryNotificationRepository(NotificationRepository):
@@ -644,6 +676,7 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_tokens: dict[str, RefreshToken] = {}
         self.saved_supplements: dict[UUID, Supplement] = {}
         self.saved_restocks: dict[UUID, Restock] = {}
+        self.saved_restock_calendars: dict[UUID, RestockCalendar] = {}
         self.saved_notifications: dict[UUID, Notification] = {}
         self.saved_foods: dict[UUID, Food] = {}
         self.saved_meals: dict[UUID, Meal] = {}
@@ -663,6 +696,7 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.feedback = InMemoryFeedbackRepository(self._posts, self._votes, self._users)
         self._supplements = dict(self.saved_supplements)
         self._restocks = dict(self.saved_restocks)
+        self._restock_calendars = dict(self.saved_restock_calendars)
         self._notifications = dict(self.saved_notifications)
         self._foods = dict(self.saved_foods)
         self._meals, self._diet_days = dict(self.saved_meals), dict(self.saved_diet_days)
@@ -679,6 +713,7 @@ class InMemoryUnitOfWork(UnitOfWork):
             self._supplements, self._users, self._restocks, self._notifications, self._meals
         )
         self.restocks = InMemoryRestockRepository(self._restocks, self._supplements)
+        self.restock_calendars = InMemoryRestockCalendarRepository(self._restock_calendars)
         self.notifications = InMemoryNotificationRepository(self._notifications)
         self.foods = InMemoryFoodRepository(self._foods, self._meals)
         meals = InMemoryMealRepository(self._meals, self._foods, self._supplements, self._diet_days)
@@ -703,6 +738,7 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_users, self.saved_tokens = self._users, self._tokens
         self.saved_supplements = self._supplements
         self.saved_restocks = self._restocks
+        self.saved_restock_calendars = self._restock_calendars
         self.saved_notifications = self._notifications
         self.saved_foods = self._foods
         self.saved_meals, self.saved_diet_days = self._meals, self._diet_days

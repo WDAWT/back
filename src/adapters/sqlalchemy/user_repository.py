@@ -7,6 +7,7 @@ from sqlalchemy import ScalarSelect, Select, func, select
 from src.adapters.sqlalchemy.models import DietDayRow, MealRow, SupplementRow, UserRow
 from src.adapters.sqlalchemy.repository import SqlAlchemyRepository
 from src.domain.exceptions import EmailTakenError, UsernameTakenError
+from src.domain.model.email import Language
 from src.domain.model.page import Page
 from src.domain.model.user import HealthFrequency, Profile, Role, User
 from src.domain.ports.user_repository import UserRepository
@@ -61,6 +62,14 @@ class SqlAlchemyUserRepository(SqlAlchemyRepository[User, UserRow], UserReposito
         total = await self._session.execute(select(func.count()).select_from(UserRow))
         return Page(profiles, total.scalar_one())
 
+    async def with_restock_emails(self) -> list[UUID]:
+        found = await self._session.scalars(
+            select(UserRow.id)
+            .where(UserRow.restock_emails_enabled)
+            .order_by(UserRow.created_at, UserRow.id)
+        )
+        return list(found)
+
     async def _read_profiles(self, statement: Select[UserRow, int, int, int]) -> list[Profile]:
         return [
             Profile(self._to_entity(user), supplements, meals, diet_days)
@@ -79,6 +88,9 @@ class SqlAlchemyUserRepository(SqlAlchemyRepository[User, UserRow], UserReposito
             restock_reminders_enabled=entity.restock_reminders_enabled,
             health_frequency=entity.health_frequency,
             health_shared=entity.health_shared,
+            restock_emails_enabled=entity.restock_emails_enabled,
+            restock_email_days=entity.restock_email_days,
+            language=entity.language,
             email_verified_at=entity.email_verified_at,
             created_at=entity.created_at,
             updated_at=entity.updated_at,
@@ -100,6 +112,9 @@ def to_user(row: UserRow) -> User:
         restock_reminders_enabled=row.restock_reminders_enabled,
         health_frequency=HealthFrequency(row.health_frequency),
         health_shared=row.health_shared,
+        restock_emails_enabled=row.restock_emails_enabled,
+        restock_email_days=row.restock_email_days,
+        language=Language(row.language),
         email_verified_at=row.email_verified_at,
         created_at=row.created_at,
         updated_at=row.updated_at,
