@@ -56,6 +56,12 @@ class InvalidQuantityError(InvalidInputError):
     code = "invalid_quantity"
 
 
+class InvalidThresholdError(InvalidInputError):
+    """Of the restock e-mails."""
+
+    code = "invalid_threshold"
+
+
 class InvalidNutritionError(InvalidInputError):
     code = "invalid_nutrition"
 
@@ -192,6 +198,13 @@ class EmailVerifiedError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("This e-mail address is already confirmed.")
+
+
+class EmailNotVerifiedError(ConflictError):
+    code = "email_not_verified"
+
+    def __init__(self) -> None:
+        super().__init__("Confirm your e-mail address first.")
 
 
 class FeedbackLockedError(ConflictError):

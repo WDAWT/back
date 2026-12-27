@@ -1,4 +1,4 @@
-"""The daily job starts by itself, at the right hour."""
+"""The daily jobs start by themselves, at the right hour."""
 
 import asyncio
 from datetime import UTC, datetime, timedelta
@@ -8,6 +8,7 @@ import pytest
 from src.config import load_settings
 from src.container import Container, build_container
 from src.domain.services.reminders import ReminderService
+from src.domain.services.restock_emails import RestockEmailService
 from src.entrypoints.api import app as api
 from src.entrypoints.scheduler.jobs import create_scheduler
 
@@ -28,34 +29,36 @@ def container(env: pytest.MonkeyPatch) -> Container:
     ],
     ids=["today", "tomorrow", "summer"],
 )
-def test_the_job_runs_every_day_at_the_same_hour_in_france(
+def test_the_jobs_run_every_day_at_the_same_hour_in_france(
     container: Container, now: datetime, next_run: datetime
 ) -> None:
-    [job] = create_scheduler(container).get_jobs()
+    jobs = create_scheduler(container).get_jobs()
 
-    assert job.trigger.get_next_fire_time(None, now) == next_run
+    assert [job.trigger.get_next_fire_time(None, now) for job in jobs] == [next_run, next_run]
 
 
-async def test_the_api_runs_the_job_even_late_and_stops_it_with_itself(
+async def test_the_api_runs_the_jobs_even_late_and_stops_them_with_itself(
     container: Container, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    done = asyncio.Event()
+    done = asyncio.Queue[type]()
 
-    async def run(_: ReminderService) -> int:
-        done.set()
+    async def run(service: object) -> int:
+        done.put_nowait(type(service))
         return 0
 
-    monkeypatch.setattr(ReminderService, "run", run)
+    for service in (ReminderService, RestockEmailService):
+        monkeypatch.setattr(service, "run", run)
     scheduler = create_scheduler(container)
     monkeypatch.setattr(api, "create_scheduler", lambda _: scheduler)
     app = api.create_app(container)
 
     async with app.router.lifespan_context(app):
-        [job] = scheduler.get_jobs()
-        # As if the computer had been asleep at the planned hour.
-        job.modify(next_run_time=datetime.now(UTC) - timedelta(hours=1))
+        for job in scheduler.get_jobs():
+            # As if the computer had been asleep at the planned hour.
+            job.modify(next_run_time=datetime.now(UTC) - timedelta(hours=1))
         async with asyncio.timeout(2):
-            await done.wait()
+            ran = {await done.get(), await done.get()}
+    assert ran == {ReminderService, RestockEmailService}
 
     # It stops at the next turn of the event loop.
     await asyncio.sleep(0)

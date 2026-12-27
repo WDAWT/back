@@ -1,16 +1,19 @@
 """What several unit tests need. Nothing changes the people, so they can be shared."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from uuid import uuid4
 
 from src.domain.model.food import Food, FoodUnit
 from src.domain.model.meal import Meal, MealFood, MealSupplement
 from src.domain.model.nutrition import Nutrition
+from src.domain.model.restock import Restock
 from src.domain.model.supplement import Dose, DoseUnit, Supplement
 from src.domain.model.user import Role, User
 from src.domain.model.workout import Exercise, ExerciseSet, TrainingMethod, Workout, WorkoutTask
+from tests.fakes.clock import FakeClock
+from tests.fakes.unit_of_work import InMemoryUnitOfWork
 
 CREATED = datetime(2027, 1, 1, tzinfo=UTC)
 
@@ -41,6 +44,27 @@ def a_supplement(owner: User, name: str = "Magnésium") -> Supplement:
         created_at=CREATED,
         updated_at=CREATED,
     )
+
+
+def add(work: InMemoryUnitOfWork, name: str, owner: User = ALICE) -> Supplement:
+    supplement = a_supplement(owner, name)
+    work.saved_supplements[supplement.id] = supplement
+    return supplement
+
+
+def buy(
+    work: InMemoryUnitOfWork, clock: FakeClock, supplement: Supplement, *, days: int, ago: int = 0
+) -> Restock:
+    """Enters now a purchase that covers this number of days."""
+    restock = Restock(
+        id=uuid4(),
+        supplement_id=supplement.id,
+        purchased_on=clock.today() - timedelta(days=ago),
+        quantity=Decimal(days),
+        created_at=clock.now(),
+    )
+    work.saved_restocks[restock.id] = restock
+    return restock
 
 
 def from_the_catalogue(

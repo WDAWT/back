@@ -124,6 +124,15 @@ async def buy(
     return restock
 
 
+async def add_ending(
+    client: httpx.AsyncClient, owner: Headers, days: int, **fields: object
+) -> dict[str, Any]:
+    """Adds a supplement, bought in a quantity that lasts for this number of days from now."""
+    supplement = await add_supplement(client, owner, **fields)
+    await buy(client, owner, supplement, ago(100), 4 * (100 + days))
+    return supplement
+
+
 def a_photo() -> bytes:
     file = io.BytesIO()
     Image.new("RGB", (64, 48), "red").save(file, "JPEG")

@@ -6,7 +6,9 @@ from email.message import EmailMessage
 from typing import Literal
 
 from src.adapters.smtp.messages import compose
+from src.adapters.smtp.restock_message import compose_restock
 from src.domain.model.email import Email
+from src.domain.model.restock_email import RestockEmail
 from src.domain.ports.mailer import EmailNotSentError, Mailer
 
 type Security = Literal["starttls", "tls", "none"]
@@ -42,8 +44,11 @@ class SmtpMailer(Mailer):
         self._sender = sender
         self._threads = ThreadPoolExecutor(THREADS, thread_name_prefix="smtp")
 
-    async def send(self, email: Email) -> None:
-        message = compose(email, self._sender)
+    async def send(self, email: Email | RestockEmail) -> None:
+        if isinstance(email, RestockEmail):
+            message = compose_restock(email, self._sender)
+        else:
+            message = compose(email, self._sender)
         try:
             await asyncio.get_running_loop().run_in_executor(
                 self._threads, self._deliver, message, email.to

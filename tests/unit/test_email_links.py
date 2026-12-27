@@ -484,7 +484,7 @@ async def test_a_mail_server_that_is_down_breaks_nothing_and_shows_nothing(
     assert "alice" not in caplog.text.lower()
 
 
-async def test_printing_an_e_mail_or_a_link_shows_no_token(
+async def test_printing_an_e_mail_or_a_link_shows_no_token_and_no_address(
     links: EmailLinkService, mailer: FakeMailer, alice: User, work: InMemoryUnitOfWork
 ) -> None:
     await links.send_link(ALICE, RESET, FRENCH)
@@ -493,5 +493,6 @@ async def test_printing_an_e_mail_or_a_link_shows_no_token(
     printed = f"{mailer.sent!r} {link!r}"
     assert "password_reset" in printed
     assert token(mailer) not in printed
+    assert ALICE not in printed
     assert link.token_hash not in printed
     assert token(mailer) not in repr(work.saved_links)

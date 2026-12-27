@@ -16,7 +16,7 @@ The backend follows a hexagonal architecture: business rules know nothing about 
 |---|---|---|
 | `src/domain` | entities, use cases, ports (interfaces), business errors | the standard library only |
 | `src/adapters` | implementations of the ports | the domain, technical libraries |
-| `src/entrypoints` | API, daily job, command line | the domain, the container |
+| `src/entrypoints` | API, daily jobs, command line | the domain, the container |
 | `src/container.py` | the only place where dependencies are assembled | everything above except the entrypoints |
 | `src/config.py` | environment variables, validated once at startup | Pydantic |
 
@@ -28,7 +28,7 @@ The tables and the calculations, run-out date and nutrition, are described in [D
 
 `src/main.py` loads the settings, builds the container and passes it to `create_app`. Building the container opens no connection. Apart from `src/main.py`, only the migrations and the commands of `src/entrypoints/cli` read the environment. Tests call `create_app` with their own container.
 
-The API also starts the daily job of `src/entrypoints/scheduler`, and stops it when it stops itself.
+The API also starts the daily jobs of `src/entrypoints/scheduler`, and stops them when it stops itself.
 
 ## Transactions
 
@@ -46,7 +46,7 @@ To change something, a use case first reads it with `lock`. A simultaneous chang
 
 A use case starts with `snapshot` when what it reads takes several queries that must agree, such as something and the right to read it, or a workout and its tasks: everything it reads is then as it was at one same moment.
 
-To lock several rows, start with the user, then the supplement, the restock, the food, the meal, the workout, the diet day, the feedback post and its votes, the health entry, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
+To lock several rows, start with the user, then their calendar, the supplement, the restock, the food, the meal, the workout, the diet day, the feedback post and its votes, the health entry, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
 
 Changing or deleting something that a meal or a day contains starts with the lock of its owner. Deleting a food also deletes its rows in the meals: without this lock, a meal saved at the same time could write them again.
 
@@ -131,17 +131,17 @@ No route creates an admin: only the command `create-admin` does.
 
 ## E-mails
 
-`Mailer` is the port, and `SmtpMailer` its only implementation, with the standard library. It works with any provider, so changing it only changes the variables described in [Deployment](deployment.md#e-mails). `src/adapters/smtp/messages.py` holds the texts, in French and in English, and the look.
+`Mailer` is the port, and `SmtpMailer` its only implementation, with the standard library. It works with any provider, so changing it only changes the variables described in [Deployment](deployment.md#e-mails). In `src/adapters/smtp`, `messages.py` holds the texts of the links, `restock_message.py` those of the restock e-mails, both in French and in English, and `layout.py` the look they share.
 
-The request says in which `language` to write, because the front end knows it and the database does not.
+For a link, the request says in which `language` to write, because the front end knows it. A restock e-mail leaves without any request: it follows `users.language`, which the front end keeps up to date.
 
-Sending can take several seconds, or fail. A route therefore gives the message to `BackgroundTasks`, which runs once the user has their answer. A failure only leaves a line in the logs: nothing is sent again, and the user asks for another link. Neither this line nor `repr(Email)` contains an address or a token.
+Sending can take several seconds, or fail. A route therefore gives the message to `BackgroundTasks`, which runs once the user has their answer. A failure only leaves a line in the logs: nothing is sent again, and the user asks for another link. Neither this line nor the `repr` of an e-mail contains an address or a token.
 
 `SmtpMailer` has its own threads. A mail server that does not answer keeps them busy, but not those that check the passwords.
 
 Anyone can register the address of someone else. The username therefore only appears in the e-mails to a confirmed address: otherwise, a link chosen as a username would reach strangers in a genuine e-mail of the site.
 
-The site sends 100 e-mails a day at most, whatever happens: the free plan of the provider stops at 200. The links to confirm an address stop at 60, because anyone can cause them by creating accounts, so 40 always remain for the passwords. `DailyEmailRepository.add_one` checks and counts in a single statement, just before the commit: simultaneous requests cannot exceed the limit, and an e-mail is counted even if it then fails to leave.
+The site sends 100 e-mails a day at most, whatever happens: the free plan of the provider stops at 200. The links to confirm an address stop at 60, because anyone can cause them by creating accounts, so 40 always remain for the passwords. The restock e-mails stop at 40, and those that are left wait for the next morning. `DailyEmailRepository.add_one` checks and counts in a single statement, just before the commit: simultaneous requests cannot exceed the limit, and an e-mail is counted even if it then fails to leave.
 
 Locally and in the tests, Mailpit receives everything. Each test sends from an address of its own, which finds its messages.
 
@@ -286,6 +286,35 @@ Each supplement has its own transaction, so a problem with one does not deprive 
 An admin can start the same job with `POST /admin/jobs/restock-reminders`. The answer only gives the number of notifications created, because an admin does not see those of others.
 
 The text of a notification never changes. Its purchase link and its affiliate code are read from the supplement each time, so they are up to date.
+
+## Restock e-mails
+
+A second daily job, `RestockEmailService.run`, sends one e-mail to each user whose supplements have reached their threshold. The rules are pure functions, in `restock_list.py`, and [Database](database.md#restock-e-mails) describes them with an example.
+
+- Each user has their own transaction, which locks them, notes what the e-mail says and counts it. Two servers that run the job together therefore send one e-mail.
+- The e-mail leaves after the commit. If the server refuses it, a second transaction forgets what was noted, and everything starts again the next morning. If the API stops exactly in between, this e-mail is lost, which is better than sent twice. The calendar still shows the event.
+- When the limit of the day is reached, nothing is noted either.
+- The e-mails take a confirmed address: a mistyped one belongs to a stranger. The database checks it too.
+
+An admin can start the same job with `POST /admin/jobs/restock-emails`.
+
+## Calendar
+
+A calendar such as Apple Calendar or Outlook reads an address by itself, again and again. No account is connected and no API of a calendar is called: the site only publishes a file in the iCalendar format, written by `icalendar.py`.
+
+| Route | For |
+|---|---|
+| `GET /calendars/{token}.ics` | subscribing: the event follows the purchases, and disappears when there is nothing to buy |
+| `GET /calendars/{token}/event.ics` | adding the event once, for those who do not want to subscribe |
+| `GET /api/v1/calendars/{token}` | the page of the site that offers both |
+
+- **The token is the only key.** These routes ask for no login, because a calendar cannot log in. They only tell what to buy, never the name or the address of its owner. `POST /users/me/restock-emails/calendar-token` gives a new address and stops the former one.
+- **The token is in the path**, because calendars drop what follows `#`. `HideCalendarTokens` takes it out of the access logs of uvicorn. In the e-mails, the link leads to the site and keeps the token after `#`.
+- **The first two routes are out of `/api/v1`**: a calendar keeps its address for years, so it must survive the next version of the API.
+- **The calendar decides when it comes back.** The file asks for every hour. Outlook usually takes a few hours, sometimes more than a day, and Apple follows the settings of the device. This is why the e-mail is what warns, and the calendar only a reminder.
+- **`UID` never changes and `SEQUENCE` grows.** The calendar then moves the event it has, instead of adding another. This also works for someone who downloads the file again, even with a new address. `UID` comes from the user and the creation of their calendar, through a hash: nobody finds the account with it.
+- **Reading is what tells that a calendar is connected.** `read_at` is written once an hour at most, and it says `connected` for 14 days. A browser sends the header `Sec-Fetch-Mode`: looking at the address does not count.
+- **The event says neither when it runs out nor what is left**: a calendar can be hours late.
 
 ## Images
 

@@ -40,6 +40,10 @@ class UserRepository(ABC):
         """
 
     @abstractmethod
+    async def with_restock_emails(self) -> list[UUID]:
+        """Those who want an e-mail when it is time to buy more, from the oldest account."""
+
+    @abstractmethod
     async def add(self, user: User) -> None:
         """Raises `EmailTakenError` or `UsernameTakenError`, whatever the case of the username."""
 

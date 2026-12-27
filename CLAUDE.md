@@ -2,7 +2,7 @@
 
 Backend of WDAWT, a site to share and track food supplements, meals, workouts, days and how members feel. The name is a joke: in the code, the word is always `supplement`, never `drug`.
 
-At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.5`).
+At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.6`).
 
 ## Who does what
 
@@ -109,4 +109,8 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - The health entries are shared by default, without a question before the first one. The form says who reads them, with a link to the setting.
 - The sharing of the health entries is one setting for the whole history, never a choice for each entry. Only members read them, not visitors.
 - An admin has no right on the health entries of the others: they cannot change or delete them, nor read those that are private.
-- v0.2.0, v0.3.0, v0.4.0 and v0.5.0 are each delivered in a single pull request per repository, at the request of the maintainer.
+- The restock e-mails do not replace the reminders: the notification keeps its week, and the e-mail has its own threshold, one for all the supplements of a user, from 8 to 365 days.
+- A supplement causes one e-mail when it reaches the threshold, never one each day. A purchase that leaves it below causes no other one: only the calendar moves.
+- The calendars only go through a file in the iCalendar format, for Apple Calendar and Outlook. The maintainer refuses any API of a calendar, any connected account and any paid service.
+- The event of the calendar never says how much is left: this belongs to the e-mail.
+- v0.2.0, v0.3.0, v0.4.0, v0.5.0 and v0.6.0 are each delivered in a single pull request per repository, at the request of the maintainer.

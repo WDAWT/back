@@ -11,6 +11,9 @@ from src.adapters.sqlalchemy.health_entry_repository import SqlAlchemyHealthEntr
 from src.adapters.sqlalchemy.meal_repository import SqlAlchemyMealRepository
 from src.adapters.sqlalchemy.notification_repository import SqlAlchemyNotificationRepository
 from src.adapters.sqlalchemy.refresh_token_repository import SqlAlchemyRefreshTokenRepository
+from src.adapters.sqlalchemy.restock_calendar_repository import (
+    SqlAlchemyRestockCalendarRepository,
+)
 from src.adapters.sqlalchemy.restock_repository import SqlAlchemyRestockRepository
 from src.adapters.sqlalchemy.supplement_repository import SqlAlchemySupplementRepository
 from src.adapters.sqlalchemy.user_repository import SqlAlchemyUserRepository
@@ -28,6 +31,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.refresh_tokens = SqlAlchemyRefreshTokenRepository(self._session)
         self.supplements = SqlAlchemySupplementRepository(self._session)
         self.restocks = SqlAlchemyRestockRepository(self._session)
+        self.restock_calendars = SqlAlchemyRestockCalendarRepository(self._session)
         self.notifications = SqlAlchemyNotificationRepository(self._session)
         self.foods = SqlAlchemyFoodRepository(self._session)
         self.meals = SqlAlchemyMealRepository(self._session)
