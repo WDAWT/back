@@ -1,6 +1,16 @@
 """What becomes of the texts that users type."""
 
+import re
+
 from src.domain.exceptions import InvalidInputError
+
+# What cannot be printed, and what starts a new line.
+_CONTROLS = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def one_line(text: str) -> str:
+    """For what a line break would cut in two, such as the subject of an e-mail."""
+    return " ".join(_CONTROLS.sub(" ", text).split())
 
 
 def clean_text(field: str, value: str | None, max_length: int) -> str | None:
