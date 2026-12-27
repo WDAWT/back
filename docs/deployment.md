@@ -77,7 +77,7 @@ The API checks them when it starts. If one is missing or invalid, it stops and n
 | `SMTP_USERNAME` | yes | |
 | `SMTP_PASSWORD` | yes | |
 | `EMAIL_FROM` | | Sender of the e-mails: `no-reply@mail.example.com` |
-| `RESTOCK_REMINDERS_HOUR` | | Hour at which the restock reminders are created every day, in France: `8` by default |
+| `RESTOCK_REMINDERS_HOUR` | | Hour at which the restock reminders are created and the restock e-mails sent every day, in France: `8` by default |
 | `FORWARDED_ALLOW_IPS` | | `*` if the API can only be reached through the ingress. It then trusts the `X-Forwarded-*` headers, which hold the client's address and `https`. |
 
 The image already contains its version: do not set `APP_VERSION`.
@@ -105,7 +105,7 @@ Do this once, before deploying v0.3:
 
 The pod must be allowed to open connections to this host and port. If a network policy or a provider blocks 587, Mailjet also answers on 2525 with `starttls`, and on 465 with `tls`.
 
-Then ask for a new password on the site. If nothing arrives within a minute, look for `Could not send an e-mail` in the logs of the API:
+Then ask for a new password on the site. If nothing arrives within a minute, look for `Could not send` in the logs of the API:
 
 | Reason in the logs | What to check |
 |---|---|
@@ -114,7 +114,7 @@ Then ask for a new password on the site. If nothing arrives within a minute, loo
 | `TimeoutError`, `ConnectionRefusedError`, `gaierror` | `SMTP_HOST`, `SMTP_PORT` and what the pod is allowed to reach |
 | `SSLCertVerificationError` | the host name, or a proxy in between |
 
-A line `No e-mail` is not a failure: the limits did their work. `TooManyLinksError` means that this member already had 3 links in the hour or 5 in the day, and `EmailQuotaReachedError` that the site sent its 100 e-mails of the day, or 60 for a confirmation.
+A line `No e-mail` or `No restock e-mail` is not a failure: the limits did their work. `TooManyLinksError` means that this member already had 3 links in the hour or 5 in the day, and `EmailQuotaReachedError` that the site sent its 100 e-mails of the day, 60 for a confirmation or 40 for a restock e-mail. The latter leaves the next morning, and so does one that failed.
 
 Without any line, the e-mail left, or the address has no account. Mailjet tells what became of it.
 
@@ -125,6 +125,13 @@ This command prints a link that works once, for one hour. Make sure that you are
 ```bash
 kubectl exec deploy/wdawt-api -- python -m src.entrypoints.cli create-password-link --username Alice
 ```
+
+## Calendars
+
+Apple Calendar and Outlook read `/calendars/<secret>.ics` by themselves, on the address of the API. This path is outside `/api`, so the ingress must send it to the API too. Nothing else is needed: no account, no key, no paid service.
+
+- The address must be public and in `https`. Outlook reads it from the servers of Microsoft.
+- The path holds a secret. The API hides it in its own logs, but an ingress or a proxy with access logs would write it: leave them off, as Traefik does by default, or leave this path out.
 
 ## Bucket
 
@@ -196,7 +203,12 @@ Put nothing after the API, neither a later wave nor a `PostSync` hook: Argo CD w
 
 To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
 
-To go back from v0.5 to v0.4.0, there are two ways:
+To go back from v0.6 to v0.5.0, there are two ways:
+
+- **Keep the settings and the calendars**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. While it runs, no restock e-mail leaves and the calendars keep what they last read. Everything resumes once v0.6 is back.
+- **Undo the schema**: `alembic downgrade 8c2d9f41a6e0`, with the v0.6 image. This deletes the settings of the restock e-mails and the addresses of the calendars: everyone would have to add theirs again.
+
+To go back from v0.5 to v0.4.0, there are two ways too:
 
 - **Keep the workouts**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. While it runs, a training day looks like an empty day, and its owner can add meals to it. The days keep their kind and their workout until v0.5 is back.
 - **Undo the schema**: `alembic downgrade 5b7e20c4d1f8`, with the v0.5 image. This deletes every workout, and every day only keeps its meals.
@@ -218,9 +230,9 @@ To go back from v0.2 to v0.1.0, there are two ways too:
 
 Save the database first in every case.
 
-## Daily job
+## Daily jobs
 
-The API creates the restock reminders by itself, so there is no `CronJob` to write. Several pods can do it at the same time: a reminder is never created twice. If no pod is running at that hour, the next day catches up.
+The API creates the restock reminders and sends the restock e-mails by itself, so there is no `CronJob` to write. Several pods can do it at the same time: nothing is created or sent twice. If no pod is running at that hour, the next day catches up.
 
 ## First admin
 

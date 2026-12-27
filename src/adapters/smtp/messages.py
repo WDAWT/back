@@ -1,12 +1,11 @@
-"""The text and the look of the e-mails."""
+"""The e-mails that hold a single link, about the account."""
 
-import html
 from dataclasses import dataclass
 from email.message import EmailMessage
-from email.utils import formataddr, localtime, make_msgid
 from string import Template
 from urllib.parse import urlsplit
 
+from src.adapters.smtp.layout import COLONS, GREETINGS, fill, write
 from src.domain.model.email import Email, EmailKind, Language
 
 
@@ -18,8 +17,6 @@ class _Text:
     # Below the button, in small.
     notes: tuple[str, str]
 
-
-GREETINGS = {Language.FRENCH: "Bonjour", Language.ENGLISH: "Hello"}
 
 TEXTS = {
     (EmailKind.PASSWORD_RESET, Language.FRENCH): _Text(
@@ -96,35 +93,7 @@ $note2
 What Drugs Are We Taking, $site
 """)
 
-# Tables and inline styles, the only layout that every mail client understands. No image: many
-# clients block them, so the logo is made of two coloured cells.
-HTML = Template("""\
-<!doctype html>
-<html lang="$language">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="color-scheme" content="light">
-<title>$subject</title>
-</head>
-<body style="margin:0;padding:0;background:#f3f6f5;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f3f6f5;\
-font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;color:#14161f;">
-<tr><td align="center" style="padding:32px 16px 16px;">
-<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:560px;\
-background:#ffffff;border:1px solid #dde5e1;border-radius:12px;">
-<tr><td style="padding:26px 28px 30px;font-size:16px;line-height:24px;">
-<table role="presentation" cellpadding="0" cellspacing="0"><tr><td valign="middle">
-<table role="presentation" cellpadding="0" cellspacing="0"><tr>
-<td width="13" height="12" style="background:#047857;border-radius:6px 0 0 6px;\
-font-size:0;line-height:0;">&nbsp;</td>
-<td width="1" style="font-size:0;line-height:0;">&nbsp;</td>
-<td width="13" height="12" style="background:#93dcc0;border-radius:0 6px 6px 0;\
-font-size:0;line-height:0;">&nbsp;</td>
-</tr></table></td>
-<td valign="middle" style="padding-left:9px;font-size:17px;font-weight:700;">WDAWT</td>
-</tr></table>
-<h1 style="margin:18px 0 0;font-size:24px;line-height:30px;font-weight:700;">$greeting</h1>
+CONTENT = Template("""\
 <p style="margin:16px 0 0;">$message</p>
 <table role="presentation" cellpadding="0" cellspacing="0" style="margin:22px 0;"><tr>
 <td style="background:#047857;border-radius:8px;">
@@ -133,49 +102,27 @@ text-decoration:none;">$button</a></td>
 </tr></table>
 <p style="margin:0;font-size:14px;line-height:21px;color:#54645e;">$note1</p>
 <p style="margin:14px 0 0;font-size:14px;line-height:21px;color:#54645e;">$note2</p>
-</td></tr>
-</table>
-<p style="margin:16px 0 0;font-size:13px;line-height:20px;color:#54645e;">\
-What Drugs Are We Taking, $site</p>
-</td></tr>
-</table>
-</body>
-</html>
 """)
 
 
 def compose(email: Email, sender: str) -> EmailMessage:
     text = TEXTS[email.kind, email.language]
+    greeting = " ".join(filter(None, (GREETINGS[email.language], email.username)))
+    site = urlsplit(email.url).netloc
     values = {
-        "greeting": " ".join(filter(None, (GREETINGS[email.language], email.username))),
-        "language": email.language.value,
-        "subject": text.subject,
         "message": text.message,
         "button": text.button,
-        # French puts a space before it.
-        "colon": "\u00a0:" if email.language is Language.FRENCH else ":",
         "url": email.url,
         "note1": text.notes[0],
         "note2": text.notes[1],
-        "site": urlsplit(email.url).netloc,
     }
-    message = EmailMessage()
-    message["From"] = formataddr(("WDAWT", sender))
-    message["To"] = email.to
-    message["Subject"] = text.subject
-    message["Date"] = localtime()
-    message["Message-ID"] = make_msgid(domain=sender.partition("@")[2])
-    # No out-of-office reply.
-    message["Auto-Submitted"] = "auto-generated"
-    # Mailjet rewrites the links to count the clicks, unless told otherwise. It would then see the
-    # tokens. The other providers ignore these headers.
-    message["X-Mailjet-TrackClick"] = "0"
-    message["X-Mailjet-TrackOpen"] = "0"
-    # Plain ASCII once encoded, so that no server on the way has to change it.
-    message.set_content(PLAIN.substitute(values), cte="quoted-printable")
-    message.add_alternative(
-        HTML.substitute({name: html.escape(value) for name, value in values.items()}),
-        subtype="html",
-        cte="quoted-printable",
+    return write(
+        sender=sender,
+        to=email.to,
+        language=email.language,
+        subject=text.subject,
+        greeting=greeting,
+        site=site,
+        text=PLAIN.substitute(values, greeting=greeting, site=site, colon=COLONS[email.language]),
+        content=fill(CONTENT, **values),
     )
-    return message

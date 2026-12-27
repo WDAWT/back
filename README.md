@@ -1,6 +1,6 @@
 # WDAWT – backend
 
-*What Drugs Are We Taking*. The name is a joke: the site is about **food supplements**. Users list the supplements they take, anyone can browse their programs, and the site warns them one week before they run out. They also build their meals, their workouts and their days, and the site adds up what the meals bring. They can also note how they feel, every day or every week, and choose whether the other members read it. Members suggest ideas, report bugs and vote for those that matter to them.
+*What Drugs Are We Taking*. The name is a joke: the site is about **food supplements**. Users list the supplements they take, anyone can browse their programs, and the site warns them one week before they run out, or earlier by e-mail and in their own calendar. They also build their meals, their workouts and their days, and the site adds up what the meals bring. They can also note how they feel, every day or every week, and choose whether the other members read it. Members suggest ideas, report bugs and vote for those that matter to them.
 
 This repository contains the API. The front end lives in [its own repository](https://github.com/WDAWT/front).
 
@@ -30,6 +30,8 @@ docker compose exec api python -m src.entrypoints.cli create-admin --email admin
 The links of the e-mails lead to the front end, which must run too. Without it, copy what follows `#token=` and send it to `POST /api/v1/auth/verify-email` or `POST /api/v1/auth/reset-password`.
 
 The restock reminders are created every day at 8:00, French time, for the users who turned them on in their profile. To see them right away, call `POST /api/v1/admin/jobs/restock-reminders` as an admin.
+
+The restock e-mails leave at the same hour, for the users with a confirmed address who turned them on with `PATCH /api/v1/users/me/restock-emails`. To receive them right away in the mailbox, call `POST /api/v1/admin/jobs/restock-emails` as an admin. The calendar is then at `http://localhost:8000/calendars/<token>.ics`, with the token that `GET /api/v1/users/me/restock-emails` gives.
 
 After switching to another branch, stop with Ctrl+C and run the same command again: the API is rebuilt every time. `docker compose down` removes the containers and keeps the data. Add `-v` to delete the data too.
 
@@ -71,7 +73,7 @@ Every variable is described in [`.env.example`](.env.example) and validated at s
 ## Documentation
 
 - [Architecture](docs/architecture.md)
-- [Database](docs/database.md): tables, constraints, run-out date and nutrition
+- [Database](docs/database.md): tables, constraints, run-out date, restock e-mails and nutrition
 - [Deployment](docs/deployment.md): everything needed to write the manifests
 - [GitHub settings](docs/github-settings.md) the delivery relies on
 - [Working rules](CLAUDE.md), for contributors and coding agents

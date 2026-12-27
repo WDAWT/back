@@ -1,6 +1,8 @@
+from collections.abc import Mapping
+from datetime import datetime
 from uuid import UUID
 
-from sqlalchemy import ColumnElement, select
+from sqlalchemy import ColumnElement, select, update
 from sqlalchemy.orm import joinedload
 
 from src.adapters.sqlalchemy.models import DoseRow, SupplementRow, UserRow
@@ -26,6 +28,22 @@ class SqlAlchemySupplementRepository(
     async def with_reminders(self) -> list[Supplement]:
         owners = select(UserRow.id).where(UserRow.restock_reminders_enabled)
         return await self._read(SupplementRow.owner_id.in_(owners))
+
+    async def mark_emailed(self, moments: Mapping[UUID, datetime | None]) -> None:
+        # All at once and in the same order as by `hold`, so that two transactions never wait for
+        # each other.
+        await self._session.execute(
+            select(SupplementRow.id)
+            .where(SupplementRow.id.in_(moments))
+            .order_by(SupplementRow.id)
+            .with_for_update(key_share=True)
+        )
+        for moment in set(moments.values()):
+            await self._session.execute(
+                update(SupplementRow)
+                .where(SupplementRow.id.in_([each for each in moments if moments[each] == moment]))
+                .values(restock_emailed_at=moment)
+            )
 
     async def _read(self, condition: ColumnElement[bool]) -> list[Supplement]:
         # In a single query. With a second one for the doses, a change saved between the two would
@@ -57,6 +75,7 @@ class SqlAlchemySupplementRepository(
             protein=nutrition and nutrition.protein,
             fat=nutrition and nutrition.fat,
             fiber=nutrition and nutrition.fiber,
+            restock_emailed_at=entity.restock_emailed_at,
             created_at=entity.created_at,
             updated_at=entity.updated_at,
             doses=[
@@ -84,6 +103,7 @@ class SqlAlchemySupplementRepository(
             dose_unit=DoseUnit(row.dose_unit),
             timing=row.timing,
             nutrition=nutrition_of(row),
+            restock_emailed_at=row.restock_emailed_at,
             created_at=row.created_at,
             updated_at=row.updated_at,
             doses=tuple(

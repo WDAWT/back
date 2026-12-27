@@ -26,6 +26,7 @@ from src.adapters.sqlalchemy.models import (
     MealSupplementRow,
     NotificationRow,
     RefreshTokenRow,
+    RestockCalendarRow,
     RestockRow,
     SupplementRow,
     UserRow,
@@ -116,6 +117,11 @@ def notification(**changes: object) -> NotificationRow:
         "created_at": NOW,
     }
     return NotificationRow(**values | changes)
+
+
+def restock_calendar(**changes: object) -> RestockCalendarRow:
+    values: dict[str, object] = {"user_id": ALICE, "token": 32 * "a", "created_at": NOW}
+    return RestockCalendarRow(**values | changes)
 
 
 def food(**changes: object) -> FoodRow:
@@ -340,6 +346,11 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         diet_day(kind="diet"),
         diet_day(kind="diet_and_training", workout_id=PUSH, workout_time=time(18)),
         diet_day(kind="training", workout_id=PUSH, workout_time=time(0)),
+        user(restock_email_days=8, language="en"),
+        user(restock_emails_enabled=True, restock_email_days=365, email_verified_at=NOW),
+        supplement(restock_emailed_at=NOW),
+        restock_calendar(),
+        restock_calendar(read_at=NOW, file_date=NOW.date()),
         # Their workout was deleted.
         diet_day(kind="diet_and_training", workout_time=time(18)),
         diet_day(kind="training", workout_time=time(18)),
@@ -408,6 +419,11 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (vote(post_id=uuid4()), "fk_feedback_votes_post_id_feedback_posts"),
         (vote(user_id=uuid4()), "fk_feedback_votes_user_id_users"),
         (user(health_frequency="monthly"), "ck_users_health_frequency"),
+        *((user(restock_email_days=days), "ck_users_restock_email_days") for days in (7, 366)),
+        (user(language="de"), "ck_users_language"),
+        (user(restock_emails_enabled=True), "ck_users_restock_emails_verified"),
+        (restock_calendar(user_id=uuid4()), "fk_restock_calendars_user_id_users"),
+        (restock_calendar(token=31 * "a"), "ck_restock_calendars_token_length"),
         (health_entry(owner_id=uuid4()), "fk_health_entries_owner_id_users"),
         (health_entry(period="month"), "ck_health_entries_period"),
         (health_entry(period="week"), "ck_health_entries_week_starts_on_monday"),
@@ -493,6 +509,15 @@ async def test_a_token_is_unique(
         await session.flush()
 
 
+async def test_two_calendars_never_have_the_same_address(session: AsyncSession) -> None:
+    session.add(user(id=UUID(int=8)))
+    await session.flush()
+    session.add_all([restock_calendar(), restock_calendar(user_id=UUID(int=8))])
+
+    with pytest.raises(IntegrityError, match="uq_restock_calendars_token"):
+        await session.flush()
+
+
 async def test_nobody_votes_twice_for_the_same_post(session: AsyncSession) -> None:
     session.add(vote())
     await session.flush()
@@ -523,6 +548,8 @@ async def test_the_previous_version_still_creates_accounts(session: AsyncSession
     created = await session.get_one(UserRow, UUID(int=8))
 
     assert (created.health_frequency, created.health_shared) == ("daily", True)
+    assert (created.restock_emails_enabled, created.restock_email_days) == (False, 30)
+    assert created.language == "fr"
 
 
 async def test_the_previous_version_still_creates_days(session: AsyncSession) -> None:
@@ -575,7 +602,7 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
         [
             *(token(), restock(), notification(supplement_id=MAGNESIUM), notification()),
             *(meal_food(), meal_supplement(), diet_day_meal(), diet_day_meal(meal_time=time(20))),
-            *(email_link(), vote(), health_entry(), one_set()),
+            *(email_link(), vote(), health_entry(), one_set(), restock_calendar()),
         ]
     )
     await session.flush()

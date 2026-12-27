@@ -83,6 +83,8 @@ class Supplement:
     timing: str | None = None
     # Of one `dose_unit`, or of 100 g or 100 ml. Only for those that matter in a meal.
     nutrition: Nutrition | None = None
+    # When an e-mail said to buy it again. Empty until then, and once enough of it has been bought.
+    restock_emailed_at: datetime | None = None
 
     @property
     def dose(self) -> Dose:

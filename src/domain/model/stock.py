@@ -21,6 +21,10 @@ class Stock:
     # The first day that is not covered.
     runs_out_on: date
 
+    def days_left(self, today: date) -> int:
+        """0 or less once it has run out."""
+        return (self.runs_out_on - today).days
+
     def needs_reminder(self, today: date) -> bool:
         return self.runs_out_on - today <= REMINDER_NOTICE
 

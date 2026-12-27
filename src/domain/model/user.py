@@ -9,6 +9,8 @@ from typing import TypedDict
 from uuid import UUID
 
 from src.domain.exceptions import InvalidEmailError, InvalidPasswordError, InvalidUsernameError
+from src.domain.model.email import Language
+from src.domain.model.restock_list import DEFAULT_THRESHOLD
 
 # The rule browsers apply to e-mail fields, with at least one dot in the domain.
 _LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
@@ -44,6 +46,12 @@ class User:
     health_frequency: HealthFrequency = HealthFrequency.DAILY
     # For all the health entries, past and future: none has a visibility of its own.
     health_shared: bool = True
+    # Only with a confirmed address.
+    restock_emails_enabled: bool = False
+    # The supplements that run out in this many days, or fewer, are to buy again.
+    restock_email_days: int = DEFAULT_THRESHOLD
+    # Of the e-mails that the site sends by itself, and of the calendar.
+    language: Language = Language.FRENCH
     # Empty until the owner uses a link received at this address.
     email_verified_at: datetime | None = None
 

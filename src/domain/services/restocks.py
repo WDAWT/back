@@ -13,7 +13,20 @@ from src.domain.model.supplement import Supplement
 from src.domain.model.user import User
 from src.domain.ports.clock import Clock
 from src.domain.ports.unit_of_work import UnitOfWork
-from src.domain.services.supplements import check_owner
+from src.domain.services.supplements import check_owner, forget_email
+
+
+async def read_program(
+    work: UnitOfWork, user_id: UUID, today: date
+) -> list[tuple[Supplement, Stock | None]]:
+    purchases: defaultdict[UUID, list[Restock]] = defaultdict(list)
+    supplements = await work.supplements.of_owner(user_id)
+    for restock in await work.restocks.of_owner(user_id):
+        purchases[restock.supplement_id].append(restock)
+    return [
+        (supplement, estimate_stock(supplement.doses, purchases[supplement.id], today))
+        for supplement in supplements
+    ]
 
 
 class RestockService:
@@ -24,16 +37,7 @@ class RestockService:
     async def program(self, user: User) -> list[tuple[Supplement, Stock | None]]:
         """The supplements of a user, each with its stock if it was bought at least once."""
         async with self._unit_of_work() as work:
-            supplements = await work.supplements.of_owner(user.id)
-            restocks = await work.restocks.of_owner(user.id)
-        purchases: defaultdict[UUID, list[Restock]] = defaultdict(list)
-        for restock in restocks:
-            purchases[restock.supplement_id].append(restock)
-        today = self._clock.today()
-        return [
-            (supplement, estimate_stock(supplement.doses, purchases[supplement.id], today))
-            for supplement in supplements
-        ]
+            return await read_program(work, user.id, self._clock.today())
 
     async def history(self, user: User, supplement_id: UUID) -> list[Restock]:
         async with self._unit_of_work() as work:
@@ -52,9 +56,11 @@ class RestockService:
         )
         async with self._unit_of_work() as work:
             # The lock also keeps the unit from changing before this quantity is saved.
-            check_owner(await work.supplements.lock(supplement_id), user)
+            supplement = await work.supplements.lock(supplement_id)
+            check_owner(supplement, user)
             restock.check(self._clock.today())
             await work.restocks.add(restock)
+            await forget_email(work, supplement, user, self._clock.today())
             await work.commit()
         return restock
 

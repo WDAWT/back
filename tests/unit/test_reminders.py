@@ -2,20 +2,17 @@
 
 from dataclasses import replace
 from datetime import date, timedelta
-from decimal import Decimal
-from uuid import uuid4
 
 import pytest
 
 from src.domain.model.notification import Notification
-from src.domain.model.restock import Restock
 from src.domain.model.supplement import Supplement
 from src.domain.model.user import User
 from src.domain.services.notifications import NotificationService
 from src.domain.services.reminders import ReminderService
 from tests.fakes.clock import FakeClock
 from tests.fakes.unit_of_work import InMemorySupplementRepository, InMemoryUnitOfWork
-from tests.unit.helpers import ALICE, BOB, a_supplement
+from tests.unit.helpers import ALICE, BOB, add, buy
 
 DAY = timedelta(days=1)
 
@@ -45,27 +42,6 @@ def magnesium(work: InMemoryUnitOfWork) -> Supplement:
 
 def turn_reminders(work: InMemoryUnitOfWork, user: User, *, on: bool) -> None:
     work.saved_users[user.id] = replace(user, restock_reminders_enabled=on)
-
-
-def add(work: InMemoryUnitOfWork, name: str, owner: User = ALICE) -> Supplement:
-    supplement = a_supplement(owner, name)
-    work.saved_supplements[supplement.id] = supplement
-    return supplement
-
-
-def buy(
-    work: InMemoryUnitOfWork, clock: FakeClock, supplement: Supplement, *, days: int, ago: int = 0
-) -> Restock:
-    """Enters now a purchase that covers this number of days."""
-    restock = Restock(
-        id=uuid4(),
-        supplement_id=supplement.id,
-        purchased_on=clock.today() - ago * DAY,
-        quantity=Decimal(days),
-        created_at=clock.now(),
-    )
-    work.saved_restocks[restock.id] = restock
-    return restock
 
 
 def titles(work: InMemoryUnitOfWork, user: User = ALICE) -> list[str]:

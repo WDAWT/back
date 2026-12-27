@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 from functools import partial
 from typing import Unpack
@@ -10,6 +11,8 @@ from uuid import UUID, uuid4
 from src.domain.exceptions import DoseUnitInUseError, ForbiddenError, NotFoundError
 from src.domain.model.image import ImageSlot, supplement_prefix
 from src.domain.model.nutrition import Nutrition
+from src.domain.model.restock_list import bought_again
+from src.domain.model.stock import estimate_stock
 from src.domain.model.supplement import Dose, DoseUnit, Supplement, SupplementChanges
 from src.domain.model.user import Role, User
 from src.domain.ports.clock import Clock
@@ -92,6 +95,7 @@ class SupplementService:
             ):
                 raise DoseUnitInUseError
             await work.supplements.update(updated)
+            await forget_email(work, updated, user, self._clock.today())
             await work.commit()
         return updated
 
@@ -135,3 +139,17 @@ class SupplementService:
 def check_owner(supplement: Supplement, user: User) -> None:
     if supplement.owner_id != user.id:
         raise ForbiddenError("This supplement belongs to someone else.")
+
+
+async def forget_email(work: UnitOfWork, supplement: Supplement, owner: User, today: date) -> None:
+    """Above the threshold of the restock e-mails, so that the next time deserves another one.
+
+    As soon as it changes: the day after, it can already be back at the threshold.
+    """
+    if supplement.restock_emailed_at is None:
+        return
+    stock = estimate_stock(
+        supplement.doses, await work.restocks.of_supplement(supplement.id), today
+    )
+    if bought_again([(supplement, stock)], owner.restock_email_days, today):
+        await work.supplements.mark_emailed({supplement.id: None})

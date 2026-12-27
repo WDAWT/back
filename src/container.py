@@ -10,6 +10,7 @@ from src.adapters.smtp.mailer import SmtpMailer
 from src.adapters.sqlalchemy.database import Database
 from src.adapters.system_clock import SystemClock
 from src.config import Settings
+from src.domain.ports.clock import Clock
 from src.domain.ports.image_storage import ImageStorage
 from src.domain.services.auth import AuthService
 from src.domain.services.diet_days import DietDayService
@@ -21,6 +22,8 @@ from src.domain.services.images import ImageService
 from src.domain.services.meals import MealService
 from src.domain.services.notifications import NotificationService
 from src.domain.services.reminders import ReminderService
+from src.domain.services.restock_calendars import RestockCalendarService
+from src.domain.services.restock_emails import RestockEmailService
 from src.domain.services.restocks import RestockService
 from src.domain.services.supplements import SupplementService
 from src.domain.services.users import UserService
@@ -46,6 +49,9 @@ class Container:
     health_entries: HealthEntryService
     notifications: NotificationService
     reminders: ReminderService
+    restock_emails: RestockEmailService
+    restock_calendars: RestockCalendarService
+    clock: Clock
 
 
 def build_container(settings: Settings) -> Container:
@@ -56,6 +62,14 @@ def build_container(settings: Settings) -> Container:
     clock = SystemClock()
     passwords = Argon2PasswordHasher()
     tokens = JwtTokenProvider(settings.jwt_secret.get_secret_value())
+    mailer = SmtpMailer(
+        host=settings.smtp_host,
+        port=settings.smtp_port,
+        security=settings.smtp_security,
+        username=settings.smtp_username.get_secret_value(),
+        password=settings.smtp_password.get_secret_value(),
+        sender=settings.email_from,
+    )
     return Container(
         settings=settings,
         database=database,
@@ -66,14 +80,7 @@ def build_container(settings: Settings) -> Container:
             unit_of_work=database.unit_of_work,
             passwords=passwords,
             tokens=tokens,
-            mailer=SmtpMailer(
-                host=settings.smtp_host,
-                port=settings.smtp_port,
-                security=settings.smtp_security,
-                username=settings.smtp_username.get_secret_value(),
-                password=settings.smtp_password.get_secret_value(),
-                sender=settings.email_from,
-            ),
+            mailer=mailer,
             clock=clock,
             site_url=str(settings.site_url),
         ),
@@ -90,6 +97,15 @@ def build_container(settings: Settings) -> Container:
         health_entries=HealthEntryService(unit_of_work=database.unit_of_work, clock=clock),
         notifications=NotificationService(database.unit_of_work, clock),
         reminders=ReminderService(database.unit_of_work, clock),
+        restock_emails=RestockEmailService(
+            unit_of_work=database.unit_of_work,
+            tokens=tokens,
+            mailer=mailer,
+            clock=clock,
+            site_url=str(settings.site_url),
+        ),
+        restock_calendars=RestockCalendarService(unit_of_work=database.unit_of_work, clock=clock),
+        clock=clock,
     )
 
 
