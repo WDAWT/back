@@ -13,7 +13,7 @@ from src.domain.model.supplement import Supplement
 from src.domain.model.user import User
 from src.domain.ports.clock import Clock
 from src.domain.ports.unit_of_work import UnitOfWork
-from src.domain.services.supplements import check_owner
+from src.domain.services.supplements import check_owner, forget_email
 
 
 async def read_program(
@@ -56,9 +56,11 @@ class RestockService:
         )
         async with self._unit_of_work() as work:
             # The lock also keeps the unit from changing before this quantity is saved.
-            check_owner(await work.supplements.lock(supplement_id), user)
+            supplement = await work.supplements.lock(supplement_id)
+            check_owner(supplement, user)
             restock.check(self._clock.today())
             await work.restocks.add(restock)
+            await forget_email(work, supplement, user, self._clock.today())
             await work.commit()
         return restock
 

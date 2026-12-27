@@ -13,7 +13,7 @@ from src.adapters.sqlalchemy.notification_repository import SqlAlchemyNotificati
 from src.adapters.system_clock import SystemClock
 from src.container import Container
 from src.domain.model.notification import Notification
-from tests.integration.helpers import Headers, add_supplement, ago, buy
+from tests.integration.helpers import Headers, add_ending, add_supplement, ago, buy
 
 API = "/api/v1"
 NOTIFICATIONS = f"{API}/notifications"
@@ -32,15 +32,6 @@ async def alice(client: httpx.AsyncClient, alice: Headers) -> Headers:
     """Wants to be warned."""
     await turn_reminders(client, alice, on=True)
     return alice
-
-
-async def add_ending(
-    client: httpx.AsyncClient, owner: Headers, days: int, **fields: object
-) -> dict[str, Any]:
-    """Adds a supplement, bought in a quantity that lasts for this number of days from now."""
-    supplement = await add_supplement(client, owner, **fields)
-    await buy(client, owner, supplement, ago(100), 4 * (100 + days))
-    return supplement
 
 
 async def run_job(client: httpx.AsyncClient, admin: Headers) -> int:

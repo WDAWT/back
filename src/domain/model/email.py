@@ -28,11 +28,11 @@ class EmailKind(StrEnum):
 @dataclass(frozen=True)
 class Email:
     kind: EmailKind
-    to: str
+    to: str = field(repr=False)
     # Missing as long as the address is not confirmed. Anyone can type the address of someone else
     # when registering: their username, a link for instance, would reach that person in a genuine
     # e-mail of the site.
     username: str | None
     language: Language
-    # Where the button leads. Kept out of repr(), which can end up in logs: it can hold a token.
+    # Where the button leads. It can hold a token, so repr() leaves it out like the address.
     url: str = field(repr=False)
