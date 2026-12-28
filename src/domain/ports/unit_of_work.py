@@ -1,9 +1,11 @@
 from abc import ABC, abstractmethod
 from typing import Self
 
+from src.domain.ports.chart_repository import ChartRepository
 from src.domain.ports.daily_email_repository import DailyEmailRepository
 from src.domain.ports.diet_day_repository import DietDayRepository
 from src.domain.ports.email_link_repository import EmailLinkRepository
+from src.domain.ports.exercise_repository import ExerciseRepository
 from src.domain.ports.feedback_repository import FeedbackRepository
 from src.domain.ports.food_repository import FoodRepository
 from src.domain.ports.health_entry_repository import HealthEntryRepository
@@ -14,6 +16,7 @@ from src.domain.ports.restock_calendar_repository import RestockCalendarReposito
 from src.domain.ports.restock_repository import RestockRepository
 from src.domain.ports.supplement_repository import SupplementRepository
 from src.domain.ports.user_repository import UserRepository
+from src.domain.ports.workout_log_repository import WorkoutLogRepository
 from src.domain.ports.workout_repository import WorkoutRepository
 
 
@@ -36,7 +39,10 @@ class UnitOfWork(ABC):
     notifications: NotificationRepository
     foods: FoodRepository
     meals: MealRepository
+    exercises: ExerciseRepository
     workouts: WorkoutRepository
+    workout_logs: WorkoutLogRepository
+    charts: ChartRepository
     diet_days: DietDayRepository
     email_links: EmailLinkRepository
     daily_emails: DailyEmailRepository

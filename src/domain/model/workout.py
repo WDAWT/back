@@ -1,4 +1,4 @@
-"""A program of exercises to follow again and again. It says nothing of what was really lifted."""
+"""A program of exercises to follow again and again. What was really lifted is in `workout_log`."""
 
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -8,8 +8,9 @@ from typing import TypedDict
 from uuid import UUID
 
 from src.domain.exceptions import EmptyWorkoutError, InvalidInputError, InvalidTaskError
+from src.domain.model.exercise import Muscle, clean_exercise_name
 from src.domain.model.quantity import MAX_QUANTITY, is_storable
-from src.domain.model.text import clean_name, clean_required, clean_text
+from src.domain.model.text import clean_name, clean_text
 
 MAX_TASKS = 50
 MAX_EXERCISES = 20
@@ -39,7 +40,7 @@ class TrainingMethod(StrEnum):
 
 
 # The least and the most exercises, then sets of each exercise.
-_MADE_OF = {
+MADE_OF = {
     TrainingMethod.CLASSIC: ((1, 1), (1, MAX_SETS)),
     TrainingMethod.TOP_SET: ((1, 1), (2, MAX_SETS)),
     TrainingMethod.DROP_SET: ((1, 1), (2, MAX_SETS)),
@@ -50,52 +51,61 @@ _MADE_OF = {
 
 
 @dataclass(frozen=True)
-class ExerciseSet:
+class PlannedSet:
+    # Or the least of them, with `reps_max`.
     reps: int
     # None at bodyweight.
     weight_kg: Decimal | None = None
     # After this set. Never in a group, where the rest comes after the round.
     rest_seconds: int | None = None
+    # For a range, such as 8-12.
+    reps_max: int | None = None
 
     def check(self) -> None:
-        _check_range("number of repetitions", self.reps, 1, MAX_REPS)
-        if self.weight_kg is not None and not is_storable(self.weight_kg):
+        check_done(self.reps, self.weight_kg)
+        if self.reps_max is not None and not self.reps < self.reps_max <= MAX_REPS:
             raise InvalidInputError(
-                f"A weight must be more than 0 and at most {MAX_QUANTITY}, with 3 decimals at most."
+                f"A range of repetitions goes up, to {MAX_REPS} at most: 8-12, not 12-8."
             )
         if self.rest_seconds is not None:
-            _check_range("rest, in seconds,", self.rest_seconds, 0, MAX_REST_SECONDS)
+            check_range("rest, in seconds,", self.rest_seconds, 0, MAX_REST_SECONDS)
 
 
 @dataclass(frozen=True)
-class Exercise:
-    name: str
-    sets: tuple[ExerciseSet, ...]
+class PlannedExercise:
+    """An exercise of the owner, found by its name or created with it when the workout is saved."""
 
-    def cleaned(self) -> Exercise:
+    name: str
+    sets: tuple[PlannedSet, ...]
+    # What the exercise has. Before saving, the muscle to give it if it has none.
+    muscle: Muscle | None = None
+    # None before saving.
+    exercise_id: UUID | None = None
+
+    def cleaned(self) -> PlannedExercise:
         for each in self.sets:
             each.check()
-        return replace(self, name=clean_required("name of an exercise", self.name, 100))
+        return replace(self, name=clean_exercise_name(self.name))
 
 
 @dataclass(frozen=True)
 class WorkoutTask:
     method: TrainingMethod
     # In the order to follow. With `TOP_SET`, the top set is the first one.
-    exercises: tuple[Exercise, ...]
+    exercises: tuple[PlannedExercise, ...]
     # Both for a group only.
     rounds: int | None = None
     rest_seconds: int | None = None
 
     def cleaned(self) -> WorkoutTask:
         """Ready to be saved: tidies the names and checks what the method is made of."""
-        exercises, sets = _MADE_OF[self.method]
-        _check_range("number of exercises", len(self.exercises), *exercises)
+        exercises, sets = MADE_OF[self.method]
+        check_range("number of exercises", len(self.exercises), *exercises)
         for exercise in self.exercises:
-            _check_range("number of sets of each exercise", len(exercise.sets), *sets)
+            check_range("number of sets of each exercise", len(exercise.sets), *sets)
         if self.method.is_group:
-            _check_range("number of rounds", self.rounds, 1, MAX_SETS)
-            _check_range("rest, in seconds,", self.rest_seconds, 0, MAX_REST_SECONDS)
+            check_range("number of rounds", self.rounds, 1, MAX_SETS)
+            check_range("rest, in seconds,", self.rest_seconds, 0, MAX_REST_SECONDS)
             if any(each.rest_seconds is not None for ex in self.exercises for each in ex.sets):
                 raise InvalidInputError("The rest comes after the round, not after an exercise.")
         elif self.rounds is not None or self.rest_seconds is not None:
@@ -149,7 +159,16 @@ def _cleaned(number: int, task: WorkoutTask) -> WorkoutTask:
         raise InvalidTaskError(number, error.message) from None
 
 
-def _check_range(name: str, value: int | None, least: int, most: int) -> None:
+def check_done(reps: int, weight_kg: Decimal | None) -> None:
+    """The rules of a set, planned or done."""
+    check_range("number of repetitions", reps, 1, MAX_REPS)
+    if weight_kg is not None and not is_storable(weight_kg):
+        raise InvalidInputError(
+            f"A weight must be more than 0 and at most {MAX_QUANTITY}, with 3 decimals at most."
+        )
+
+
+def check_range(name: str, value: int | None, least: int, most: int) -> None:
     if value is None or not least <= value <= most:
         allowed = f"{least}" if least == most else f"from {least} to {most}"
         raise InvalidInputError(f"The {name} must be {allowed}.")

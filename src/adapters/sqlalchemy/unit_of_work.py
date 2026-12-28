@@ -2,9 +2,11 @@ from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.adapters.sqlalchemy.chart_repository import SqlAlchemyChartRepository
 from src.adapters.sqlalchemy.daily_email_repository import SqlAlchemyDailyEmailRepository
 from src.adapters.sqlalchemy.diet_day_repository import SqlAlchemyDietDayRepository
 from src.adapters.sqlalchemy.email_link_repository import SqlAlchemyEmailLinkRepository
+from src.adapters.sqlalchemy.exercise_repository import SqlAlchemyExerciseRepository
 from src.adapters.sqlalchemy.feedback_repository import SqlAlchemyFeedbackRepository
 from src.adapters.sqlalchemy.food_repository import SqlAlchemyFoodRepository
 from src.adapters.sqlalchemy.health_entry_repository import SqlAlchemyHealthEntryRepository
@@ -17,6 +19,7 @@ from src.adapters.sqlalchemy.restock_calendar_repository import (
 from src.adapters.sqlalchemy.restock_repository import SqlAlchemyRestockRepository
 from src.adapters.sqlalchemy.supplement_repository import SqlAlchemySupplementRepository
 from src.adapters.sqlalchemy.user_repository import SqlAlchemyUserRepository
+from src.adapters.sqlalchemy.workout_log_repository import SqlAlchemyWorkoutLogRepository
 from src.adapters.sqlalchemy.workout_repository import SqlAlchemyWorkoutRepository
 from src.domain.ports.unit_of_work import UnitOfWork
 
@@ -35,7 +38,10 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.notifications = SqlAlchemyNotificationRepository(self._session)
         self.foods = SqlAlchemyFoodRepository(self._session)
         self.meals = SqlAlchemyMealRepository(self._session)
+        self.exercises = SqlAlchemyExerciseRepository(self._session)
         self.workouts = SqlAlchemyWorkoutRepository(self._session)
+        self.workout_logs = SqlAlchemyWorkoutLogRepository(self._session)
+        self.charts = SqlAlchemyChartRepository(self._session)
         self.diet_days = SqlAlchemyDietDayRepository(self._session)
         self.email_links = SqlAlchemyEmailLinkRepository(self._session)
         self.daily_emails = SqlAlchemyDailyEmailRepository(self._session)

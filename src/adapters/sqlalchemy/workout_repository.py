@@ -3,6 +3,7 @@ from uuid import UUID, uuid4
 
 from sqlalchemy import select
 
+from src.adapters.sqlalchemy.exercise_repository import to_muscle
 from src.adapters.sqlalchemy.models import (
     WorkoutExerciseRow,
     WorkoutRow,
@@ -10,7 +11,13 @@ from src.adapters.sqlalchemy.models import (
     WorkoutTaskRow,
 )
 from src.adapters.sqlalchemy.repository import SqlAlchemyRepository
-from src.domain.model.workout import Exercise, ExerciseSet, TrainingMethod, Workout, WorkoutTask
+from src.domain.model.workout import (
+    PlannedExercise,
+    PlannedSet,
+    TrainingMethod,
+    Workout,
+    WorkoutTask,
+)
 from src.domain.ports.workout_repository import WorkoutRepository
 
 
@@ -66,12 +73,14 @@ def _to_rows(tasks: Iterable[WorkoutTask]) -> list[WorkoutTaskRow]:
                 WorkoutExerciseRow(
                     id=uuid4(),
                     position=rank,
+                    exercise_id=exercise.exercise_id,
                     name=exercise.name,
                     sets=[
                         WorkoutSetRow(
                             position=number,
                             weight_kg=each.weight_kg,
                             reps=each.reps,
+                            reps_max=each.reps_max,
                             rest_seconds=each.rest_seconds,
                         )
                         for number, each in enumerate(exercise.sets, start=1)
@@ -98,11 +107,14 @@ def to_workout(row: WorkoutRow) -> Workout:
                 rounds=task.rounds,
                 rest_seconds=task.rest_seconds,
                 exercises=tuple(
-                    Exercise(
-                        name=exercise.name,
+                    PlannedExercise(
+                        exercise_id=exercise.exercise_id,
+                        name=exercise.exercise.name,
+                        muscle=to_muscle(exercise.exercise.muscle),
                         sets=tuple(
-                            ExerciseSet(
+                            PlannedSet(
                                 reps=each.reps,
+                                reps_max=each.reps_max,
                                 weight_kg=each.weight_kg,
                                 rest_seconds=each.rest_seconds,
                             )

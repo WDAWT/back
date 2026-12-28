@@ -48,9 +48,9 @@ A use case starts with `snapshot` when what it reads takes several queries that 
 
 To lock several rows, start with the user, then their calendar, the supplement, the restock, the food, the meal, the workout, the diet day, the feedback post and its votes, the health entry, and sort those of the same table by identifier. In another order, two transactions could wait for each other, and one of them would fail.
 
-Changing or deleting something that a meal or a day contains starts with the lock of its owner. Deleting a food also deletes its rows in the meals: without this lock, a meal saved at the same time could write them again.
+Changing or deleting something that a meal or a day contains starts with the lock of its owner. Deleting a food also deletes its rows in the meals: without this lock, a meal saved at the same time could write them again. The same goes for everything that a member trains with: saving a workout, a validated workout or a chart, and renaming, merging or deleting an exercise all lock the owner first. They then take the rest in any order, since no other of them can run for the same member.
 
-A use case that relies on a row without changing it calls `hold` instead: the row can neither change nor disappear before the end of the transaction, but several transactions can hold it together. A meal holds its foods and supplements this way, so that no unit changes at the same time, and a day holds its meals and its workout. `hold` leaves out the rows that do not exist: the use case decides what it means.
+A use case that relies on a row without changing it calls `hold` instead: the row can neither change nor disappear before the end of the transaction, but several transactions can hold it together. A meal holds its foods and supplements this way, so that no unit changes at the same time, a day holds its meals and its workout, and a validated workout holds its exercises. `hold` leaves out the rows that do not exist: the use case decides what it means. `hold_own` also leaves out the exercises of someone else, without ever locking them.
 
 `lock` does not refresh a row that the same unit of work already read. Read it with `lock` first, or in another unit of work.
 
@@ -67,7 +67,7 @@ Every change is approved and described in [Database](database.md) first. Then:
 
 The integration tests compare the models with the migrations, `CHECK` constraints included, and run the migrations up, down and up again. `uv run alembic upgrade head --sql` shows the SQL without running it.
 
-During a deployment, the previous version keeps running on the new schema for a moment. To remove or rename a column, first release a version that no longer uses it.
+During a deployment, the previous version keeps running on the new schema for a moment. To remove or rename a column, first release a version that no longer uses it. A new column that must have a value breaks what the previous version writes in this table until it is replaced: [Deployment](deployment.md) says when that happens.
 
 ## Errors
 
@@ -204,15 +204,52 @@ What a meal or a day refers to comes in the body of the request, so an unknown f
 
 ## Workouts
 
-A workout is made of tasks, and each task has a `TrainingMethod`. `WorkoutTask.cleaned` checks what this method allows: how many exercises, how many sets, and where the rest is, as [Database](database.md#workout_sets) describes. The six methods share one shape in the API and in the tables, so a new method takes no new table: only a new value in `TrainingMethod`, in `_MADE_OF` and in a `CHECK`. One that groups exercises also goes in `is_group` and in the `CHECK` on the rounds.
+A workout is made of tasks, and each task has a `TrainingMethod`. `WorkoutTask.cleaned` checks what this method allows: how many exercises, how many sets, and where the rest is, as [Database](database.md#workout_sets) describes. The six methods share one shape in the API and in the tables, so a new method takes no new table: only a new value in `TrainingMethod`, in `LiftMethod`, in `MADE_OF` and in the two `CHECK` on the methods. One that groups exercises also goes in `is_group` and in the `CHECK` on the rounds.
 
 Everyone can read a workout. Only its owner edits it, and an admin can delete it.
 
 A workout is saved whole, so an error names the task that caused it: `Task 2. The number of exercises must be 2.` The front end checks the same rules first, so its users rarely see it.
 
-New tasks replace the former ones, which are deleted first. A list that changes nothing writes nothing. The tasks and the exercises have identifiers in the database, but the API does not give them: they do not survive a change.
+New tasks replace the former ones, which are deleted first. A list that changes nothing writes nothing. The tasks have identifiers in the database, but the API does not give them: they do not survive a change. The `exercise_id` it gives is that of the exercise of the owner, which does.
+
+`reps` alone is a number to reach. With `reps_max`, it is the start of a range such as 8-12.
 
 A workout takes four queries to read, and all its tasks can be replaced between two of them. This is why it is read in a `snapshot`, like the days.
+
+## Exercises
+
+The exercises of a member are created by themselves: a workout is sent with their names, and `with_own_exercises` finds each one in the list of its owner, whatever its case, or adds it. A request can give the `muscle` of a new one, but it never changes the one that the owner already chose.
+
+- The list is private. The others only see the names and the muscles, in the public workouts.
+- A new name shows everywhere, in the validated workouts too. The name of another exercise is refused with `exercise_exists`: the front end then offers `POST /exercises/{id}/merge`.
+- Merging gives the workouts, the history and the charts of one to the other, which keeps its name and its muscle. Nothing can undo it.
+- An exercise that a workout still contains cannot be deleted (`exercise_in_use`). One that was already done leaves the list, with its history on the charts, and comes back with it as soon as its name is used again.
+
+## Validated workouts
+
+A `WorkoutLog` is what a member really did, on a day of their choice up to today. It never changes the workout, and the workout never changes it: the name of the workout and the methods are copied. Only its owner sees it. For anyone else, admins included, it answers 404 like one that does not exist.
+
+`GET /workouts/{id}/last-performances` gives what to start from: for each exercise of the workout, the last time with the same method, in any workout, or with another method if there is none. The front end fills its form with it. What was skipped is not sent, so a log can hold less than the workout. `GET /workout-logs/{id}/last-performances` gives the same when correcting a log, even if the workout is gone: what came before it, or before another day with `until`.
+
+Every answer is reviewed: the records, what got better and the last time are computed from everything that came before, as [Database](database.md#training) describes. `WorkoutLogRepository.before` does it for a whole page in the same number of queries as for one log.
+
+- Two logs of the same day are in the order in which they were saved.
+- Correcting an old log changes the records of those that follow, since none is stored.
+- The rules of `ReviewedLog` are pure functions. An integration test compares the queries with the in-memory repository, on random workouts.
+
+## Charts
+
+`GET /users/me/charts` gives every chart with its numbers, so the progress page takes one request, and always the same number of queries: the charts, their exercises, the list of exercises, the `Trace` of everything ever done, and the lifts of the longest period.
+
+- `ChartSettings` is what the owner chose. What they left open is decided by `settled`, from the rest: the sets of a muscle are shown as bars by week, a weight as a curve with a point for each day. A choice that does not fit any more, such as the week of the muscles once an exercise is picked, is ignored and not refused: it comes back when it fits again.
+- `Drawing` turns the lifts into curves, points or a week. It is pure Python: the database adds up the sets of each exercise, method and log, and compares them with the strength of that day. One `Lift` is one row.
+- `POST /users/me/charts/preview` draws settings that are not saved, while the owner sets a chart up. It also shows an earlier week, with `week`.
+- The answer never contains a text or a color: the front end writes the names, in the language of the reader. `colors` keeps the color of a curve by its `key`, which never changes, so that hiding a curve does not repaint the others.
+- A weight or a number of repetitions needs an exercise or a muscle (`nothing_to_draw`). It is only checked when one of them changes: a chart that lost its last exercise can still be renamed and moved.
+- What is added up over a week or a month, the volume and the number of workouts, shows 0 for a week off, and leaves out the one that has just started: a curve would otherwise hide a loss or invent one. The bars show it, since they can grow. The intensity also waits for the end of the week, but has no point for a week off. The weights and the repetitions show what was done, whenever it was.
+- `exercises_without_muscle` can contain an exercise that left the list: the front end still has its identifier, to choose its muscle.
+
+A new chart comes last. `PUT /users/me/charts/order` works like the order of the days.
 
 ## Days
 

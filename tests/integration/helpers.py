@@ -100,6 +100,21 @@ def before_reading(
     return left
 
 
+def count_queries(container: Container) -> Callable[[], int]:
+    """Returns how many there were since the last call."""
+    queries = [0]
+
+    def note(*_: object) -> None:
+        queries[0] += 1
+
+    def counted() -> int:
+        count, queries[0] = queries[0], 0
+        return count
+
+    event.listen(container.database.engine.sync_engine, "before_cursor_execute", note)
+    return counted
+
+
 def ago(days: int) -> str:
     """A date as the API writes it. A negative number gives a date to come."""
     return str(SystemClock().today() - timedelta(days=days))

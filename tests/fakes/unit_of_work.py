@@ -1,19 +1,25 @@
 """A database in memory, with the same promises as the real one."""
 
+from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
+from statistics import fmean
 from typing import Self
 from uuid import UUID
 
 from src.domain.exceptions import (
     EmailTakenError,
+    ExerciseExistsError,
     HealthEntryExistsError,
     NotFoundError,
     UsernameTakenError,
 )
+from src.domain.model.chart import Chart
+from src.domain.model.chart_data import Lift, Trace, Track, estimated_strength
 from src.domain.model.diet_day import DayMeal, DayWorkout, DietDay, in_order
 from src.domain.model.email_link import EmailLink, LinkPurpose
+from src.domain.model.exercise import Exercise, ExerciseSummary, LoggedSet
 from src.domain.model.feedback import (
     FeedbackCategory,
     FeedbackFilter,
@@ -32,10 +38,21 @@ from src.domain.model.restock_calendar import RestockCalendar
 from src.domain.model.supplement import Supplement
 from src.domain.model.token import RefreshToken
 from src.domain.model.user import Profile, User
-from src.domain.model.workout import Workout
+from src.domain.model.workout import PlannedExercise, TrainingMethod, Workout
+from src.domain.model.workout_log import (
+    Before,
+    Best,
+    LastTime,
+    LiftMethod,
+    LoggedExercise,
+    Performance,
+    WorkoutLog,
+)
+from src.domain.ports.chart_repository import ChartRepository
 from src.domain.ports.daily_email_repository import DailyEmailRepository
 from src.domain.ports.diet_day_repository import DietDayRepository
 from src.domain.ports.email_link_repository import EmailLinkRepository
+from src.domain.ports.exercise_repository import ExerciseRepository
 from src.domain.ports.feedback_repository import FeedbackRepository
 from src.domain.ports.food_repository import FoodRepository
 from src.domain.ports.health_entry_repository import HealthEntryRepository
@@ -47,6 +64,7 @@ from src.domain.ports.restock_repository import RestockRepository
 from src.domain.ports.supplement_repository import SupplementRepository
 from src.domain.ports.unit_of_work import UnitOfWork
 from src.domain.ports.user_repository import UserRepository
+from src.domain.ports.workout_log_repository import WorkoutLogRepository
 from src.domain.ports.workout_repository import WorkoutRepository
 
 
@@ -411,23 +429,145 @@ class InMemoryMealRepository(MealRepository):
         )
 
 
-class InMemoryWorkoutRepository(WorkoutRepository):
-    def __init__(self, workouts: dict[UUID, Workout]) -> None:
+class InMemoryExerciseRepository(ExerciseRepository):
+    def __init__(
+        self,
+        exercises: dict[UUID, Exercise],
+        workouts: dict[UUID, Workout],
+        logs: dict[UUID, WorkoutLog],
+    ) -> None:
+        self._exercises = exercises
         self._workouts = workouts
+        self._logs = logs
+
+    async def get(self, exercise_id: UUID) -> Exercise | None:
+        return self._exercises.get(exercise_id)
+
+    async def lock(self, exercise_id: UUID) -> Exercise:
+        if exercise_id not in self._exercises:
+            raise NotFoundError("Exercise not found")
+        return self._exercises[exercise_id]
+
+    async def hold_own(self, owner_id: UUID, exercise_ids: Collection[UUID]) -> list[Exercise]:
+        return [each for each in await self.of_owner(owner_id) if each.id in exercise_ids]
+
+    async def of_owner(self, owner_id: UUID) -> list[Exercise]:
+        return [each for each in self._exercises.values() if each.owner_id == owner_id]
+
+    async def lock_all(self, owner_id: UUID) -> list[Exercise]:
+        return [each for each in self._exercises.values() if each.owner_id == owner_id]
+
+    async def summaries(self, owner_id: UUID) -> list[ExerciseSummary]:
+        own = [each for each in await self.lock_all(owner_id) if not each.hidden]
+        return [self._summary(each) for each in sorted(own, key=lambda each: each.name.lower())]
+
+    def _summary(self, exercise: Exercise) -> ExerciseSummary:
+        days, sets = [], list[LoggedSet]()
+        for log in self._logs.values():
+            done = [each for _, each in log.exercises if each.exercise_id == exercise.id]
+            if done:
+                days.append(log.done_on)
+                sets += [one for each in done for one in each.sets]
+        return ExerciseSummary(
+            exercise,
+            workouts=tuple(
+                workout.name
+                for workout in self._workouts.values()
+                if any(e.exercise_id == exercise.id for t in workout.tasks for e in t.exercises)
+            ),
+            times_done=len(days),
+            last_done_on=max(days, default=None),
+            best=max(sets, key=lambda each: each.rank, default=None),
+        )
+
+    async def named(self, owner_id: UUID, names: Collection[str]) -> dict[str, Exercise]:
+        own = {each.name.lower(): each for each in await self.lock_all(owner_id)}
+        return {name: own[name.lower()] for name in names if name.lower() in own}
+
+    async def is_planned(self, exercise_id: UUID) -> bool:
+        return any(
+            each.exercise_id == exercise_id
+            for workout in self._workouts.values()
+            for task in workout.tasks
+            for each in task.exercises
+        )
+
+    async def was_done(self, exercise_id: UUID) -> bool:
+        return any(
+            each.exercise_id == exercise_id
+            for log in self._logs.values()
+            for _, each in log.exercises
+        )
+
+    async def add(self, exercise: Exercise) -> None:
+        self._check_name(exercise)
+        self._exercises[exercise.id] = exercise
+
+    async def update(self, exercise: Exercise) -> None:
+        self._check_name(exercise)
+        self._exercises[exercise.id] = exercise
+
+    async def replace(self, exercise_id: UUID, by: UUID) -> None:
+        def moved[Used: (PlannedExercise, LoggedExercise)](each: Used) -> Used:
+            return replace(each, exercise_id=by) if each.exercise_id == exercise_id else each
+
+        for workout in list(self._workouts.values()):
+            tasks = (
+                replace(task, exercises=tuple(map(moved, task.exercises))) for task in workout.tasks
+            )
+            self._workouts[workout.id] = replace(workout, tasks=tuple(tasks))
+        for log in list(self._logs.values()):
+            done = (
+                replace(task, exercises=tuple(map(moved, task.exercises))) for task in log.tasks
+            )
+            self._logs[log.id] = replace(log, tasks=tuple(done))
+
+    async def delete(self, exercise_id: UUID) -> None:
+        self._exercises.pop(exercise_id, None)
+
+    def _check_name(self, exercise: Exercise) -> None:
+        for each in self._exercises.values():
+            if (
+                each.id != exercise.id
+                and each.owner_id == exercise.owner_id
+                and each.name.lower() == exercise.name.lower()
+            ):
+                raise ExerciseExistsError
+
+
+class InMemoryWorkoutRepository(WorkoutRepository):
+    """Reads the exercises as they are now, like the real one."""
+
+    def __init__(self, workouts: dict[UUID, Workout], exercises: dict[UUID, Exercise]) -> None:
+        self._workouts = workouts
+        self._exercises = exercises
 
     async def get(self, workout_id: UUID) -> Workout | None:
-        return self._workouts.get(workout_id)
+        return self.read(self._workouts[workout_id]) if workout_id in self._workouts else None
 
     async def lock(self, workout_id: UUID) -> Workout:
         if workout_id not in self._workouts:
             raise NotFoundError("Workout not found")
-        return self._workouts[workout_id]
+        return self.read(self._workouts[workout_id])
 
     async def hold(self, workout_ids: Collection[UUID]) -> list[Workout]:
-        return [workout for workout in self._workouts.values() if workout.id in workout_ids]
+        return [self.read(each) for each in self._workouts.values() if each.id in workout_ids]
 
     async def of_owner(self, owner_id: UUID) -> list[Workout]:
-        return [workout for workout in self._workouts.values() if workout.owner_id == owner_id]
+        return [self.read(each) for each in self._workouts.values() if each.owner_id == owner_id]
+
+    def read(self, workout: Workout) -> Workout:
+        def named(each: PlannedExercise) -> PlannedExercise:
+            exercise = None if each.exercise_id is None else self._exercises[each.exercise_id]
+            # A test can save a workout without its exercises.
+            if exercise is None:
+                return each
+            return replace(each, name=exercise.name, muscle=exercise.muscle)
+
+        tasks = (
+            replace(task, exercises=tuple(map(named, task.exercises))) for task in workout.tasks
+        )
+        return replace(workout, tasks=tuple(tasks))
 
     async def add(self, workout: Workout) -> None:
         self._workouts[workout.id] = workout
@@ -437,6 +577,220 @@ class InMemoryWorkoutRepository(WorkoutRepository):
 
     async def delete(self, workout_id: UUID) -> None:
         self._workouts.pop(workout_id, None)
+
+
+class InMemoryWorkoutLogRepository(WorkoutLogRepository):
+    """Reads the exercises as they are now, like the real one."""
+
+    def __init__(
+        self,
+        logs: dict[UUID, WorkoutLog],
+        exercises: dict[UUID, Exercise],
+        workouts: dict[UUID, Workout],
+    ) -> None:
+        self._logs = logs
+        self._exercises = exercises
+        self._workouts = workouts
+
+    async def get(self, log_id: UUID) -> WorkoutLog | None:
+        return self._read(self._logs[log_id]) if log_id in self._logs else None
+
+    async def lock(self, log_id: UUID) -> WorkoutLog:
+        if log_id not in self._logs:
+            raise NotFoundError("Validated workout not found")
+        return self._read(self._logs[log_id])
+
+    async def page(
+        self,
+        owner_id: UUID,
+        limit: int,
+        offset: int,
+        *,
+        workout_id: UUID | None = None,
+        workout_name: str | None = None,
+    ) -> Page[WorkoutLog]:
+        wanted = [
+            self._read(log)
+            for log in reversed(self._in_time(owner_id))
+            if workout_id in (None, self._read(log).workout_id)
+            and workout_name in (None, log.workout_name)
+        ]
+        return Page(wanted[offset : offset + limit], len(wanted))
+
+    async def workout_names(self, owner_id: UUID) -> list[str]:
+        return sorted({log.workout_name for log in self._in_time(owner_id)}, key=str.lower)
+
+    async def before(self, logs: Sequence[WorkoutLog]) -> dict[UUID, Before]:
+        found = {}
+        for log in logs:
+            everything = self._in_time(log.owner_id)
+            earlier = everything[: [each.id for each in everything].index(log.id)]
+            keys = {(exercise.exercise_id, method) for method, exercise in log.exercises}
+            last_times = {key: self._last_time(earlier, *key) for key in keys}
+            found[log.id] = Before(
+                bests=self._bests(earlier),
+                last_times={key: last for key, last in last_times.items() if last is not None},
+            )
+        return found
+
+    async def last_times(
+        self,
+        exercises: Collection[tuple[UUID, TrainingMethod]],
+        until: date,
+        *,
+        before: WorkoutLog | None = None,
+    ) -> dict[tuple[UUID, TrainingMethod], LastTime]:
+        found = {}
+        for exercise_id, method in exercises:
+            owner_id = self._exercises[exercise_id].owner_id
+            earlier = [log for log in self._in_time(owner_id) if log.done_on <= until]
+            if before is not None:
+                place = until, before.created_at, before.id
+                earlier = [
+                    each
+                    for each in earlier
+                    if (each.done_on, each.created_at, each.id) < place and each.id != before.id
+                ]
+            last = self._last_time(earlier, exercise_id, method) or self._last_time(
+                earlier, exercise_id
+            )
+            if last is not None:
+                found[exercise_id, method] = last
+        return found
+
+    async def traces(self, owner_id: UUID) -> list[Trace]:
+        logs: dict[Track, list[WorkoutLog]] = defaultdict(list)
+        for log in map(self._read, self._in_time(owner_id)):
+            for exercise_id, method in self._done(log):
+                logs[Track(exercise_id, method, log.workout_name)].append(log)
+        return [
+            Trace(track, done[0].done_on, all(log.workout_id is None for log in done))
+            for track, done in logs.items()
+        ]
+
+    async def lifts(self, owner_id: UUID, since: date) -> list[Lift]:
+        logs = self._in_time(owner_id)
+        # The best of each day, all methods included.
+        strengths = defaultdict[UUID, list[tuple[date, float]]](list)
+        for log in logs:
+            for (exercise_id, _), sets in self._done(log).items():
+                strengths[exercise_id] += [(log.done_on, estimated_strength(s)) for s in sets]
+        lifts = []
+        for log in logs:
+            for (exercise_id, method), sets in sorted(self._done(log).items()):
+                heavy = [each for each in sets if each.weight_kg is not None]
+                best = max(s for day, s in strengths[exercise_id] if day <= log.done_on)
+                lift = Lift(
+                    track=Track(exercise_id, method, log.workout_name),
+                    log_id=log.id,
+                    done_on=log.done_on,
+                    set_count=len(sets),
+                    reps=sum(each.reps for each in sets),
+                    longest=max(sets, key=lambda each: (each.reps, each.weight_kg or 0)),
+                )
+                if heavy:
+                    lift = replace(
+                        lift,
+                        heaviest=max(heavy, key=lambda each: each.rank),
+                        strongest=max(
+                            heavy, key=lambda each: (round(estimated_strength(each), 9), each.rank)
+                        ),
+                        weighted_sets=len(heavy),
+                        intensity=fmean(float(each.weight_kg or 0) for each in heavy) / best,
+                    )
+                lifts.append(lift)
+        return [lift for lift in lifts if lift.done_on >= since]
+
+    @staticmethod
+    def _done(log: WorkoutLog) -> dict[tuple[UUID, LiftMethod], list[LoggedSet]]:
+        done = defaultdict[tuple[UUID, LiftMethod], list[LoggedSet]](list)
+        for method, exercise in log.exercises:
+            for position, each in enumerate(exercise.sets, start=1):
+                done[exercise.exercise_id, LiftMethod.of(method, position)].append(each)
+        return done
+
+    async def add(self, log: WorkoutLog) -> None:
+        self._logs[log.id] = log
+
+    async def update(self, log: WorkoutLog) -> None:
+        self._logs[log.id] = log
+
+    async def delete(self, log_id: UUID) -> None:
+        self._logs.pop(log_id, None)
+
+    def _in_time(self, owner_id: UUID) -> list[WorkoutLog]:
+        own = [log for log in self._logs.values() if log.owner_id == owner_id]
+        return sorted(own, key=lambda log: (log.done_on, log.created_at, log.id))
+
+    def _read(self, log: WorkoutLog) -> WorkoutLog:
+        workout_id = log.workout_id if log.workout_id in self._workouts else None
+        return replace(log, workout_id=workout_id).naming(self._exercises)
+
+    @staticmethod
+    def _last_time(
+        logs: Sequence[WorkoutLog], exercise_id: UUID, method: TrainingMethod | None = None
+    ) -> LastTime | None:
+        for log in reversed(logs):
+            done = [
+                Performance(log.done_on, each, exercise.sets)
+                for each, exercise in log.exercises
+                if exercise.exercise_id == exercise_id and method in (None, each)
+            ]
+            if done:
+                # With any method, only one: the same as the real one if there are several.
+                first = min(each.method for each in done)
+                return LastTime(tuple(each for each in done if each.method == first))
+        return None
+
+    @staticmethod
+    def _bests(logs: Sequence[WorkoutLog]) -> dict[tuple[UUID, LiftMethod], Best]:
+        sets = defaultdict[tuple[UUID, LiftMethod], list[LoggedSet]](list)
+        for log in logs:
+            for key, done in InMemoryWorkoutLogRepository._done(log).items():
+                sets[key] += done
+        return {
+            key: Best(
+                max((e.weight_kg for e in done if e.weight_kg is not None), default=None),
+                max((e.reps for e in done if e.weight_kg is None), default=None),
+            )
+            for key, done in sets.items()
+        }
+
+
+class InMemoryChartRepository(ChartRepository):
+    """An exercise that is deleted leaves the charts, like in the real one."""
+
+    def __init__(self, charts: dict[UUID, Chart], exercises: Mapping[UUID, Exercise]) -> None:
+        self._charts, self._exercises = charts, exercises
+
+    async def get(self, chart_id: UUID) -> Chart | None:
+        chart = self._charts.get(chart_id)
+        return None if chart is None else self._read(chart)
+
+    async def lock(self, chart_id: UUID) -> Chart:
+        if chart_id not in self._charts:
+            raise NotFoundError("Chart not found")
+        return self._read(self._charts[chart_id])
+
+    async def lock_all(self, owner_id: UUID) -> list[Chart]:
+        return await self.of_owner(owner_id)
+
+    async def of_owner(self, owner_id: UUID) -> list[Chart]:
+        own = (self._read(chart) for chart in self._charts.values() if chart.owner_id == owner_id)
+        return sorted(own, key=lambda chart: chart.position)
+
+    async def add(self, chart: Chart) -> None:
+        self._charts[chart.id] = chart
+
+    async def update(self, chart: Chart) -> None:
+        self._charts[chart.id] = chart
+
+    async def delete(self, chart_id: UUID) -> None:
+        self._charts.pop(chart_id, None)
+
+    def _read(self, chart: Chart) -> Chart:
+        left = tuple(each for each in chart.settings.exercise_ids if each in self._exercises)
+        return replace(chart, settings=replace(chart.settings, exercise_ids=left))
 
 
 class InMemoryHealthEntryRepository(HealthEntryRepository):
@@ -680,7 +1034,10 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_notifications: dict[UUID, Notification] = {}
         self.saved_foods: dict[UUID, Food] = {}
         self.saved_meals: dict[UUID, Meal] = {}
+        self.saved_exercises: dict[UUID, Exercise] = {}
         self.saved_workouts: dict[UUID, Workout] = {}
+        self.saved_workout_logs: dict[UUID, WorkoutLog] = {}
+        self.saved_charts: dict[UUID, Chart] = {}
         self.saved_diet_days: dict[UUID, DietDay] = {}
         self.saved_links: dict[str, EmailLink] = {}
         self.saved_revoked_links: set[str] = set()
@@ -718,9 +1075,18 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.foods = InMemoryFoodRepository(self._foods, self._meals)
         meals = InMemoryMealRepository(self._meals, self._foods, self._supplements, self._diet_days)
         self.meals = meals
-        self._workouts = dict(self.saved_workouts)
-        workouts = InMemoryWorkoutRepository(self._workouts)
+        self._exercises, self._workouts = dict(self.saved_exercises), dict(self.saved_workouts)
+        self._workout_logs = dict(self.saved_workout_logs)
+        self.exercises = InMemoryExerciseRepository(
+            self._exercises, self._workouts, self._workout_logs
+        )
+        workouts = InMemoryWorkoutRepository(self._workouts, self._exercises)
         self.workouts = workouts
+        self.workout_logs = InMemoryWorkoutLogRepository(
+            self._workout_logs, self._exercises, self._workouts
+        )
+        self._charts = dict(self.saved_charts)
+        self.charts = InMemoryChartRepository(self._charts, self._exercises)
         self.diet_days = InMemoryDietDayRepository(self._diet_days, meals, workouts)
         self._links, self._revoked = dict(self.saved_links), set(self.saved_revoked_links)
         self.email_links = InMemoryEmailLinkRepository(self._links, self._revoked)
@@ -742,7 +1108,8 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_notifications = self._notifications
         self.saved_foods = self._foods
         self.saved_meals, self.saved_diet_days = self._meals, self._diet_days
-        self.saved_workouts = self._workouts
+        self.saved_exercises, self.saved_workouts = self._exercises, self._workouts
+        self.saved_workout_logs, self.saved_charts = self._workout_logs, self._charts
         self.saved_links, self.saved_revoked_links = self._links, self._revoked
         self.saved_daily_emails = self._daily_emails
         self.saved_health_entries = self._health_entries

@@ -5,7 +5,7 @@ Only Alembic creates or changes them. After editing this file, generate a migrat
 
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import ClassVar
+from typing import Any, ClassVar
 from uuid import UUID
 
 from sqlalchemy import (
@@ -24,6 +24,7 @@ from sqlalchemy import (
     func,
     true,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 # For what a meal or a day is made of. Deleting a food, a supplement or a meal at the same moment
@@ -327,6 +328,42 @@ class MealSupplementRow(Base):
     __mapper_args__ = MAY_BE_GONE
 
 
+class ExerciseRow(Base):
+    """What a member calls an exercise, once, whatever the workouts it is in."""
+
+    __tablename__ = "exercises"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    name: Mapped[str] = mapped_column(String(100))
+    muscle: Mapped[str | None] = mapped_column(String(20))
+    hidden: Mapped[bool]
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        CheckConstraint("name <> ''", name="name_not_empty"),
+        CheckConstraint(
+            "muscle IN ('chest', 'back', 'shoulders', 'traps', 'biceps', 'triceps', 'forearms',"
+            " 'abs', 'quads', 'hamstrings', 'glutes', 'calves', 'other')",
+            name="muscle",
+        ),
+        # Like the usernames: "Bench" and "bench" are the same exercise. It also serves the foreign
+        # key.
+        Index("uq_exercises_owner_id_name", owner_id, func.lower(name), unique=True),
+    )
+
+
+def _exercise_id() -> Mapped[UUID]:
+    """Refuses to delete an exercise that is still used.
+
+    Only at the end of the transaction: deleting an account deletes both, in any order.
+    """
+    return mapped_column(
+        ForeignKey("exercises.id", deferrable=True, initially="DEFERRED"), index=True
+    )
+
+
 class WorkoutRow(Base):
     __tablename__ = "workouts"
 
@@ -392,8 +429,12 @@ class WorkoutExerciseRow(Base):
     id: Mapped[UUID] = mapped_column(primary_key=True)
     task_id: Mapped[UUID] = mapped_column(ForeignKey("workout_tasks.id", ondelete="CASCADE"))
     position: Mapped[int]
+    exercise_id: Mapped[UUID] = _exercise_id()
+    # Written for v0.6, which reads it during the deployment. Nothing reads it here, and the next
+    # version removes it.
     name: Mapped[str] = mapped_column(String(100))
 
+    exercise: Mapped[ExerciseRow] = relationship(lazy="joined", innerjoin=True, viewonly=True)
     sets: Mapped[list[WorkoutSetRow]] = relationship(
         order_by="WorkoutSetRow.position",
         lazy="selectin",
@@ -418,14 +459,138 @@ class WorkoutSetRow(Base):
     # Empty at bodyweight.
     weight_kg: Mapped[Decimal | None]
     reps: Mapped[int]
+    # The end of a range such as 8-12, whose start is `reps`.
+    reps_max: Mapped[int | None]
     rest_seconds: Mapped[int | None]
 
     __table_args__ = (
         CheckConstraint("position >= 1", name="position_positive"),
         CheckConstraint("weight_kg > 0", name="weight_positive"),
         CheckConstraint("reps BETWEEN 1 AND 1000", name="reps"),
+        CheckConstraint("reps_max > reps AND reps_max <= 1000", name="reps_max"),
         CheckConstraint("rest_seconds BETWEEN 0 AND 3600", name="rest_seconds"),
     )
+
+
+class WorkoutLogRow(Base):
+    """What was really done on a day. It outlives the workout, of which it keeps the name."""
+
+    __tablename__ = "workout_logs"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    # Empties when the workout is deleted.
+    workout_id: Mapped[UUID | None] = mapped_column(
+        ForeignKey("workouts.id", ondelete="SET NULL"), index=True
+    )
+    workout_name: Mapped[str] = mapped_column(String(100))
+    done_on: Mapped[date]
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    # Always read and written with the log.
+    exercises: Mapped[list[WorkoutLogExerciseRow]] = relationship(
+        order_by="(WorkoutLogExerciseRow.task_position, WorkoutLogExerciseRow.position)",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (
+        # It also serves the foreign key, and the list from the newest to the oldest.
+        Index(None, "owner_id", "done_on"),
+        CheckConstraint("workout_name <> ''", name="workout_name_not_empty"),
+    )
+
+
+class WorkoutLogExerciseRow(Base):
+    __tablename__ = "workout_log_exercises"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    log_id: Mapped[UUID] = mapped_column(ForeignKey("workout_logs.id", ondelete="CASCADE"))
+    exercise_id: Mapped[UUID] = _exercise_id()
+    task_position: Mapped[int]
+    position: Mapped[int]
+    # That of the task on that day. The workout can change its own afterwards.
+    method: Mapped[str] = mapped_column(String(20))
+
+    exercise: Mapped[ExerciseRow] = relationship(lazy="joined", innerjoin=True, viewonly=True)
+    sets: Mapped[list[WorkoutLogSetRow]] = relationship(
+        order_by="WorkoutLogSetRow.position",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (
+        UniqueConstraint("log_id", "task_position", "position"),
+        CheckConstraint("task_position >= 1 AND position >= 1", name="positions_positive"),
+        CheckConstraint(
+            "method IN ('classic', 'top_set', 'drop_set', 'bi_set', 'superset', 'circuit')",
+            name="method",
+        ),
+    )
+
+
+class WorkoutLogSetRow(Base):
+    __tablename__ = "workout_log_sets"
+
+    log_exercise_id: Mapped[UUID] = mapped_column(
+        ForeignKey("workout_log_exercises.id", ondelete="CASCADE"), primary_key=True
+    )
+    position: Mapped[int] = mapped_column(primary_key=True)
+    # Empty at bodyweight.
+    weight_kg: Mapped[Decimal | None]
+    reps: Mapped[int]
+
+    __table_args__ = (
+        CheckConstraint("position >= 1", name="position_positive"),
+        CheckConstraint("weight_kg > 0", name="weight_positive"),
+        CheckConstraint("reps BETWEEN 1 AND 1000", name="reps"),
+    )
+
+
+class ChartRow(Base):
+    """What a chart shows. Its numbers are never stored: they come from the logs."""
+
+    __tablename__ = "charts"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int]
+    # Without it, the front end writes one from the settings.
+    name: Mapped[str | None] = mapped_column(String(100))
+    settings: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    # Always read and written with the chart.
+    exercises: Mapped[list[ChartExerciseRow]] = relationship(
+        order_by="ChartExerciseRow.position",
+        lazy="selectin",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+
+    __table_args__ = (
+        CheckConstraint("position >= 1", name="position_positive"),
+        CheckConstraint("name <> ''", name="name_not_empty"),
+    )
+
+
+class ChartExerciseRow(Base):
+    __tablename__ = "chart_exercises"
+
+    chart_id: Mapped[UUID] = mapped_column(
+        ForeignKey("charts.id", ondelete="CASCADE"), primary_key=True
+    )
+    exercise_id: Mapped[UUID] = mapped_column(
+        ForeignKey("exercises.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    position: Mapped[int]
+
+    __table_args__ = (CheckConstraint("position >= 1", name="position_positive"),)
+    __mapper_args__ = MAY_BE_GONE
 
 
 class DietDayRow(Base):
