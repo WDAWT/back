@@ -2,6 +2,7 @@
 
 from collections.abc import Callable
 from dataclasses import replace
+from decimal import Decimal
 from typing import Unpack
 from uuid import UUID, uuid4
 
@@ -30,7 +31,15 @@ class FoodService:
         async with self._unit_of_work() as work:
             return await work.foods.of_owner(user.id)
 
-    async def create(self, owner: User, *, name: str, unit: FoodUnit, nutrition: Nutrition) -> Food:
+    async def create(
+        self,
+        owner: User,
+        *,
+        name: str,
+        unit: FoodUnit,
+        nutrition: Nutrition,
+        piece_weight: Decimal | None = None,
+    ) -> Food:
         now = self._clock.now()
         food = Food(
             id=uuid4(),
@@ -38,6 +47,7 @@ class FoodService:
             name=name,
             unit=unit,
             nutrition=nutrition,
+            piece_weight=piece_weight,
             created_at=now,
             updated_at=now,
         ).cleaned()

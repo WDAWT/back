@@ -1,5 +1,8 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
+from decimal import Decimal
 
+import pytest
 from alembic import command
 from sqlalchemy import NullPool, inspect, text
 from sqlalchemy.ext.asyncio import create_async_engine
@@ -7,9 +10,11 @@ from sqlalchemy.ext.asyncio import create_async_engine
 from src.adapters.sqlalchemy.models import Base
 from tests.integration.helpers import alembic_config
 
-CHECKS = text(
-    "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint"
-    " WHERE contype = 'c' AND connamespace = current_schema()::regnamespace ORDER BY conname"
+RULES = text(
+    "SELECT conname AS name, pg_get_constraintdef(oid) FROM pg_constraint"
+    " WHERE contype = 'c' AND connamespace = current_schema()::regnamespace"
+    " UNION ALL SELECT indexname, replace(indexdef, schemaname || '.', '') FROM pg_indexes"
+    " WHERE schemaname = current_schema() AND tablename <> 'alembic_version' ORDER BY name"
 )
 
 
@@ -119,22 +124,112 @@ def test_the_names_already_typed_become_exercises(empty_database_url: str) -> No
     ]
 
 
+V0_7_2 = """
+INSERT INTO users (id, email, username, password_hash, roles, restock_reminders_enabled,
+    created_at, updated_at)
+VALUES (uuidv7(), 'alice@example.com', 'Alice', 'hash', '{user}', false, now(), now());
+INSERT INTO exercises (id, owner_id, name, muscle, hidden, created_at, updated_at)
+SELECT ('00000000-0000-7000-8000-00000000000' || day)::uuid, users.id, title, trained, removed,
+    now(), timestamptz '2027-01-01' + day * interval '1 day'
+FROM users, (VALUES
+    (1, 'Pull', 'back', true), (2, 'PULL', 'biceps', false), (3, 'pull', 'chest', true),
+    (4, repeat('x', 100), 'back', true), (5, repeat('X', 100), 'chest', true),
+    (6, 'Dips', 'chest', true)
+) AS created (day, title, trained, removed)
+"""
+
+
+def test_going_back_keeps_every_exercise(empty_database_url: str) -> None:
+    """Several with the same name can have left the list, and the former index refuses them."""
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "c4e81b6f03da")
+    run(empty_database_url, *V0_7_2.split(";"))
+
+    command.downgrade(config, "7a0c52e9d1b6")
+
+    names = "SELECT name, muscle, hidden FROM exercises ORDER BY id"
+    kept = [
+        ("Pull (000000000001)", "back", True),
+        ("PULL", "biceps", False),
+        ("pull (000000000003)", "chest", True),
+        ("x" * 85 + " (000000000004)", "back", True),
+        ("X" * 100, "chest", True),
+        ("Dips", "chest", True),
+    ]
+    assert run(empty_database_url, names) == kept
+    command.upgrade(config, "head")
+    assert run(empty_database_url, names) == kept
+
+
+def test_the_catalogue_says_what_a_piece_weighs(empty_database_url: str) -> None:
+    config = alembic_config(empty_database_url)
+    weights = "SELECT count(*), count(piece_weight), sum(piece_weight) FROM foods"
+
+    command.upgrade(config, "7a0c52e9d1b6")
+    assert run(empty_database_url, weights) == [(3323, 118, Decimal("11855.3"))]
+
+    # The meals lose nothing but the number of pieces.
+    command.downgrade(config, "b3f60d2e8a47")
+    assert run(empty_database_url, "SELECT count(*) FROM foods") == [(3323,)]
+
+
+UNTIL_IT_WAITS = """
+DO $$ BEGIN
+    WHILE NOT EXISTS (
+        SELECT FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'
+    ) LOOP
+        PERFORM pg_sleep(0.01), pg_stat_clear_snapshot();
+    END LOOP;
+END $$
+"""
+
+
+@pytest.mark.parametrize("tables", [("meal_foods", "foods"), ("foods", "meal_foods")])
+def test_a_request_goes_on_during_the_migration(
+    empty_database_url: str, tables: tuple[str, str]
+) -> None:
+    """The API reads a meal in one order and writes it in the other. Neither of them may end in a
+    deadlock with the migration, which would answer 500.
+    """
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "b3f60d2e8a47")
+
+    async def request() -> None:
+        engine = create_async_engine(empty_database_url, poolclass=NullPool)
+        async with engine.connect() as connection, engine.connect() as other:
+            await connection.execute(text(f"LOCK TABLE {tables[0]} IN ROW EXCLUSIVE MODE"))
+            migration = executor.submit(command.upgrade, config, "7a0c52e9d1b6")
+            # Until it waits for this request.
+            async with asyncio.timeout(20):
+                await other.execute(text(UNTIL_IT_WAITS))
+                await connection.execute(text(f"LOCK TABLE {tables[1]} IN ROW EXCLUSIVE MODE"))
+            assert not migration.done()
+            await connection.commit()
+            await asyncio.wrap_future(migration)
+
+    with ThreadPoolExecutor() as executor:
+        asyncio.run(request())
+    assert run(empty_database_url, "SELECT count(piece_weight) FROM foods") == [(118,)]
+
+
 def test_the_models_match_the_migrations(database_url: str) -> None:
     # Raises an error that lists the differences.
     command.check(alembic_config(database_url))
 
 
-async def test_the_check_constraints_match_too(database_url: str) -> None:
-    """`alembic check` ignores them, so a new dose unit could miss its migration."""
+async def test_the_constraints_and_the_indexes_match_too(database_url: str) -> None:
+    """`alembic check` ignores the checks, so a new dose unit could miss its migration, and which
+    rows an index covers.
+    """
     engine = create_async_engine(database_url, poolclass=NullPool)
     async with engine.connect() as connection:
-        from_migrations = (await connection.execute(CHECKS)).all()
+        from_migrations = (await connection.execute(RULES)).all()
 
         # The same tables, built from the models in a schema that is rolled back.
         await connection.execute(text("CREATE SCHEMA from_models"))
         await connection.execute(text("SET LOCAL search_path TO from_models"))
         await connection.run_sync(Base.metadata.create_all)
-        from_models = (await connection.execute(CHECKS)).all()
+        from_models = (await connection.execute(RULES)).all()
 
     assert from_migrations
     assert from_models == from_migrations

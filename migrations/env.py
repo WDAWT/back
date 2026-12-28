@@ -12,7 +12,13 @@ from src.config import load_settings
 
 
 def run(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=Base.metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=Base.metadata,
+        # The API still answers meanwhile. The tables that one migration locks are free again before
+        # the next one: together, they could block each other with its requests.
+        transaction_per_migration=True,
+    )
     with context.begin_transaction():
         context.run_migrations()
 

@@ -64,7 +64,7 @@ async def test_a_meal_and_what_it_brings(client: httpx.AsyncClient, alice: Heade
         "name": "Lunch",
         "description": "Steam it.",
         "foods": [
-            {"quantity": quantity, "food": await find_food(client, alice, name)}
+            {"quantity": quantity, "pieces": None, "food": await find_food(client, alice, name)}
             for name, quantity in ((RICE, 200), (CHICKEN, 150), (GREEN_BEANS, 350))
         ],
         "supplements": [],
@@ -80,6 +80,31 @@ async def test_a_meal_and_what_it_brings(client: httpx.AsyncClient, alice: Heade
     # Meals are public.
     assert (await client.get(path(lunch))).json() == lunch
     assert (await client.get(f"{API}/users/{me['id']}/meals")).json() == [lunch]
+
+
+async def test_foods_that_are_counted(client: httpx.AsyncClient, alice: Headers) -> None:
+    """Three eggs of 50 g: 150 g, and what they bring as if they had been weighed."""
+    egg = await find_food(client, alice, "Œuf dur")
+    rice = await find_food(client, alice, RICE)
+    three = eat(egg, 3 * egg["piece_weight"]) | {"pieces": 3}
+
+    eggs = await add(client, alice, "meals", name="Eggs", foods=[three, eat(rice, 100)])
+    weighed = await add(client, alice, "meals", name="Weighed", foods=[eat(egg, 150), eat(rice)])
+
+    assert eggs["foods"] == [
+        {"quantity": 150, "pieces": 3, "food": egg},
+        {"quantity": 100, "pieces": None, "food": rice},
+    ]
+    assert eggs["totals"] == weighed["totals"]
+    assert (await client.get(path(eggs))).json() == eggs
+
+    # Half an egg more, then weighed.
+    more = eat(egg, 175) | {"pieces": 3.5}
+    edited = await client.patch(path(eggs), json={"foods": [more]}, headers=alice)
+    back = await client.patch(path(eggs), json={"foods": [eat(egg, 175)]}, headers=alice)
+
+    assert edited.json()["foods"] == [{"quantity": 175, "pieces": 3.5, "food": egg}]
+    assert back.json()["foods"] == [{"quantity": 175, "pieces": None, "food": egg}]
 
 
 async def test_a_supplement_in_a_meal(client: httpx.AsyncClient, alice: Headers) -> None:
@@ -245,6 +270,24 @@ async def test_refused_quantities(
         response = await client.post(MEALS, json={"name": "Lunch"} | body, headers=alice)
         assert (response.status_code, response.json()["code"]) == (422, code)
     assert (await client.get(MY_MEALS, headers=alice)).json() == []
+
+
+@pytest.mark.parametrize(
+    ("pieces", "code"),
+    [
+        *((wrong, "invalid_quantity") for wrong in (0, -1, 0.0001, 10_000_000)),
+        *((wrong, "validation_error") for wrong in ("some", "NaN")),
+    ],
+)
+async def test_refused_numbers_of_pieces(
+    client: httpx.AsyncClient, alice: Headers, pieces: object, code: str
+) -> None:
+    skyr = await add(client, alice, "foods", **SKYR)
+    foods = [eat(skyr) | {"pieces": pieces}]
+
+    response = await client.post(MEALS, json={"name": "Snack", "foods": foods}, headers=alice)
+
+    assert (response.status_code, response.json()["code"]) == (422, code)
 
 
 async def test_a_meal_is_made_of_your_own_foods_and_supplements(

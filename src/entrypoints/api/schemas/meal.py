@@ -23,6 +23,11 @@ EXAMPLE_ID = "3fa85f64-5717-4562-b3fc-2c963f66afa6"
 class FoodAmountRequest(RequestBody):
     food_id: UUID
     quantity: Decimal = Field(description=f"In the `unit` of the food. {QUANTITY}")
+    pieces: Decimal | None = Field(
+        default=None,
+        description="How many pieces make this quantity: 3 eggs of 50 g are `quantity` 150 and"
+        f" `pieces` 3. {QUANTITY}. `null` when it was weighed",
+    )
 
 
 class SupplementAmountRequest(RequestBody):
@@ -62,7 +67,10 @@ class EditMealRequest(RequestBody):
 
 
 class MealFoodResponse(BaseModel):
-    quantity: float = Field(description="In the `unit` of the food")
+    quantity: float = Field(description="In the `unit` of the food, even when it was counted")
+    pieces: float | None = Field(
+        description="How many pieces make this quantity. `null` when it was weighed"
+    )
     food: FoodResponse
 
 
@@ -114,7 +122,11 @@ class MealResponse(BaseModel):
             name=meal.name,
             description=meal.description,
             foods=[
-                MealFoodResponse(quantity=float(each.quantity), food=FoodResponse.of(each.food))
+                MealFoodResponse(
+                    quantity=float(each.quantity),
+                    pieces=None if each.pieces is None else float(each.pieces),
+                    food=FoodResponse.of(each.food),
+                )
                 for each in meal.foods
             ],
             supplements=[MealSupplementResponse.of(each, images) for each in meal.supplements],

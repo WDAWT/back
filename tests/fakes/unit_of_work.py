@@ -30,7 +30,7 @@ from src.domain.model.feedback import (
 )
 from src.domain.model.food import Food
 from src.domain.model.health_entry import HealthEntry, HealthPeriod
-from src.domain.model.meal import Meal, MealFood, MealSupplement
+from src.domain.model.meal import Meal, MealSupplement
 from src.domain.model.notification import Notification
 from src.domain.model.page import Page
 from src.domain.model.restock import Restock
@@ -421,7 +421,7 @@ class InMemoryMealRepository(MealRepository):
     def read(self, meal: Meal) -> Meal:
         return replace(
             meal,
-            foods=tuple(MealFood(self._foods[each.food.id], each.quantity) for each in meal.foods),
+            foods=tuple(replace(each, food=self._foods[each.food.id]) for each in meal.foods),
             supplements=tuple(
                 MealSupplement.of(self._supplements[each.supplement_id], each.quantity)
                 for each in meal.supplements
@@ -480,9 +480,11 @@ class InMemoryExerciseRepository(ExerciseRepository):
             best=max(sets, key=lambda each: each.rank, default=None),
         )
 
-    async def named(self, owner_id: UUID, names: Collection[str]) -> dict[str, Exercise]:
-        own = {each.name.lower(): each for each in await self.lock_all(owner_id)}
-        return {name: own[name.lower()] for name in names if name.lower() in own}
+    async def named(self, owner_id: UUID, names: Collection[str]) -> dict[str, list[Exercise]]:
+        own = sorted(await self.of_owner(owner_id), key=lambda each: each.updated_at, reverse=True)
+        own.sort(key=lambda each: each.hidden)
+        found = {name: [e for e in own if e.name.lower() == name.lower()] for name in names}
+        return {name: exercises for name, exercises in found.items() if exercises}
 
     async def is_planned(self, exercise_id: UUID) -> bool:
         return any(
@@ -529,6 +531,7 @@ class InMemoryExerciseRepository(ExerciseRepository):
         for each in self._exercises.values():
             if (
                 each.id != exercise.id
+                and not (each.hidden or exercise.hidden)
                 and each.owner_id == exercise.owner_id
                 and each.name.lower() == exercise.name.lower()
             ):

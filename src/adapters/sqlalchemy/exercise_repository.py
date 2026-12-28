@@ -1,5 +1,5 @@
 from collections import defaultdict
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from typing import ClassVar
 from uuid import UUID
 
@@ -54,7 +54,7 @@ class SqlAlchemyExerciseRepository(SqlAlchemyRepository[Exercise, ExerciseRow], 
         return [self._to_entity(row) for row in rows]
 
     async def summaries(self, owner_id: UUID) -> list[ExerciseSummary]:
-        # A member never has the same name twice, so the order is always the same.
+        # A list never has the same name twice, so the order is always the same.
         rows = await self._session.scalars(
             select(ExerciseRow)
             .where(ExerciseRow.owner_id == owner_id, ExerciseRow.hidden.is_(False))
@@ -118,16 +118,23 @@ class SqlAlchemyExerciseRepository(SqlAlchemyRepository[Exercise, ExerciseRow], 
             for each in exercises
         ]
 
-    async def named(self, owner_id: UUID, names: Collection[str]) -> Mapping[str, Exercise]:
+    async def named(
+        self, owner_id: UUID, names: Collection[str]
+    ) -> Mapping[str, Sequence[Exercise]]:
         # Only the database says which names are the same, like its unique index.
         asked = func.unnest(cast(list(names), ARRAY(String))).column_valued("asked")
         rows = await self._session.execute(
-            select(asked, ExerciseRow).where(
+            select(asked, ExerciseRow)
+            .where(
                 ExerciseRow.owner_id == owner_id,
                 func.lower(ExerciseRow.name) == func.lower(asked),
             )
+            .order_by(ExerciseRow.hidden, ExerciseRow.updated_at.desc(), ExerciseRow.id)
         )
-        return {name: self._to_entity(row) for name, row in rows}
+        found = defaultdict[str, list[Exercise]](list)
+        for name, row in rows:
+            found[name].append(self._to_entity(row))
+        return found
 
     async def is_planned(self, exercise_id: UUID) -> bool:
         return await self._is_in(WorkoutExerciseRow, exercise_id)

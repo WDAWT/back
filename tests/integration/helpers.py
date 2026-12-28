@@ -29,6 +29,7 @@ SKYR = {
     "name": "Skyr nature",
     "unit": "gram",
     "nutrition": {"energy_kcal": 62, "carbs": 4, "protein": 11, "fiber": None, "fat": 0.2},
+    "piece_weight": None,
 }
 # The names of the catalogue, and the amounts of the example the maintainer approved.
 RICE = "Riz blanc, cuit, sans sel ajouté"

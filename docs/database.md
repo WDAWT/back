@@ -131,6 +131,7 @@ erDiagram
         numeric protein
         numeric fiber "optional"
         numeric fat
+        numeric piece_weight "optional"
         timestamptz created_at
         timestamptz updated_at
     }
@@ -147,6 +148,7 @@ erDiagram
         uuid food_id PK, FK
         smallint position
         numeric quantity
+        numeric pieces "optional"
     }
     meal_supplements {
         uuid meal_id PK, FK
@@ -439,11 +441,13 @@ A food without an owner comes from the catalogue, and everyone finds it. A food 
 | `energy_kcal` | `numeric(10,3)` | from 0 to 900 | Calories. Pure fat has 900: more is often a value in kJ. |
 | `carbs`, `protein`, `fat` | `numeric(10,3)` | from 0 to 100 | In grams |
 | `fiber` | `numeric(10,3)` | optional, from 0 to 100 | In grams. Empty when it is unknown |
+| `piece_weight` | `numeric(10,3)` | optional, greater than 0 | What one piece usually weighs, such as an egg, in the `unit`. Only a suggestion: changing it changes no meal |
 | `created_at`, `updated_at` | `timestamptz` | | Creation and last change |
 
 - A `CHECK` requires either `owner_id` or `ciqual_code`, never both.
 - The unit cannot change once a meal uses the food.
 - The catalogue is the Ciqual table 2025 of Anses. A migration fills it from [`migrations/data`](../migrations/data/README.md), and the API never changes it.
+- The weight of a piece is known for 118 foods of the catalogue, from the tables of the USDA. Users can give it to their own foods.
 
 ### `meals`
 
@@ -457,15 +461,17 @@ A food without an owner comes from the catalogue, and everyone finds it. A food 
 
 ### `meal_foods` and `meal_supplements`
 
-What a meal is made of. Both tables have the same shape.
+What a meal is made of. Both tables have the same shape, except for the pieces.
 
 | Column | Type | Constraints | Purpose |
 |---|---|---|---|
 | `meal_id` | `uuid` | primary key with the next one, references `meals` | The meal |
 | `food_id` or `supplement_id` | `uuid` | primary key with the previous one, references `foods` or `supplements`, index | What it contains |
 | `position` | `smallint` | at least 1 | Keeps the order the user chose |
-| `quantity` | `numeric(10,3)` | greater than 0 | In the `unit` of the food, or the `dose_unit` of the supplement |
+| `quantity` | `numeric(10,3)` | greater than 0 | In the `unit` of the food, even when it was counted, or the `dose_unit` of the supplement |
+| `pieces` | `numeric(10,3)` | optional, greater than 0, only in `meal_foods` | How many pieces make this quantity. Empty when it was weighed |
 
+- Three eggs of 50 g are a `quantity` of 150 and 3 `pieces`. What one of them weighs in this meal is the quantity divided by the pieces.
 - The same food or supplement appears once in a meal: its quantity changes instead.
 - The application only lets a user put in a meal the catalogue, their own foods and their own supplements. It also requires at least one of them. A meal can still become empty, when everything it contained is deleted.
 - A supplement in a meal does not change its stock, which still follows the dose.
@@ -567,14 +573,15 @@ What each member trains with. An exercise belongs to them, and not to a workout:
 | Column | Type | Constraints | Purpose |
 |---|---|---|---|
 | `id` | `uuid` | primary key | Identifier |
-| `owner_id` | `uuid` | references `users`, unique with `name` | Whose it is |
-| `name` | `varchar(100)` | not empty, unique for its owner ignoring case | What they call it, such as "Développé couché" |
+| `owner_id` | `uuid` | references `users`, index | Whose it is |
+| `name` | `varchar(100)` | not empty, unique in the list of its owner ignoring case | What they call it, such as "Développé couché" |
 | `muscle` | `varchar(20)` | optional, `chest`, `back`, `shoulders`, `traps`, `biceps`, `triceps`, `forearms`, `abs`, `quads`, `hamstrings`, `glutes`, `calves` or `other` | The main one, which every set counts for. Empty until the owner says it |
-| `hidden` | `boolean` | | Whether the owner removed it from their list. Its history stays |
+| `hidden` | `boolean` | | Whether the owner removed it from their list. Its history stays, and its name is free again |
 | `created_at`, `updated_at` | `timestamptz` | | Creation and last change |
 
 - The migration that creates the table makes one exercise of each name that a member had typed in their workouts, whatever its case.
 - An exercise that a workout or a log contains cannot be deleted (`NO ACTION`): the application hides it when it was already done, and refuses when a workout still contains it. The constraint is `DEFERRABLE INITIALLY DEFERRED`: it is checked at the end of the transaction, because deleting an account deletes the exercises and what contains them, in any order.
+- The unique index only covers the exercises of the list (`WHERE NOT hidden`). Someone who deletes "Pull-up" for the back, then creates "Pull-up" for the biceps, has two exercises: what was already lifted stays with the back.
 - Merging two exercises moves the workouts, the logs and the charts of one to the other, then deletes it.
 
 ### `workout_logs`
@@ -769,7 +776,7 @@ Only the values of the foods and the supplements are stored. The totals of a mea
 
 | Item | What it brings |
 |---|---|
-| Food | `value × quantity / 100` |
+| Food | `value × quantity / 100`, whether it was weighed or counted |
 | Supplement in `gram` or `milliliter` | `value × quantity / 100` |
 | Supplement in any other unit, such as `scoop` | `value × quantity`: its values are those of one unit |
 | Supplement without values | nothing |
@@ -813,6 +820,7 @@ A weight or a number of repetitions only compares with the same exercise and the
 - **The stock left is added to each purchase** instead of counting only the last one: whoever buys at the reminder still has a week of stock. Forgetting it each time would add up, and at the sixth reminder 42 days would really be left instead of 7.
 - **A column for each nutrient** instead of a table of nutrients: there are five of them, always read together, and each has its own limits.
 - **One table for the catalogue and the foods of the users**: a meal refers to both in the same way.
+- **`quantity` stays in grams for a food that is counted**, next to `pieces`, instead of a unit for each row: every total is computed as before, an older version still reads these meals, and correcting the usual weight of an egg does not change what was eaten.
 - **`search_text` is written by the application** instead of the `unaccent` extension: nothing to install, and "œuf" does not find "bœuf". The search reads the whole table in a few milliseconds.
 - **`supplement_id` is optional in `notifications`**, so that later versions can send other kinds of notifications.
 - **One table for both kinds of links**: they have the same life, and their limits count them together.
@@ -826,6 +834,7 @@ A weight or a number of repetitions only compares with the same exercise and the
 - **`kind` is stored** instead of guessed from what the day contains: a day can lose all its meals or its workout, and it stays what its owner chose.
 - **`diet_days` keeps its name**, even for a day without a meal: renaming it would break the previous version during a deployment.
 - **An exercise is a row of its own** instead of a name in each workout: the history of "Développé couché" is the same in every workout, and it survives all of them.
+- **A deleted exercise keeps its name and its muscle** instead of giving its history to the next one with this name: the sets already done would count for another muscle, months later.
 - **What was done is not linked to a set of the workout**, but to the exercise: the sets of a workout are replaced each time it is edited, and what was lifted must not change with them.
 - **`workout_name` and `method` are copied in the logs**: a log says what happened on that day. The name of the exercise is not copied: renaming it corrects it everywhere.
 - **One main muscle for each exercise** instead of several with shares: the volume of a muscle stays a number of sets that anyone can count again.

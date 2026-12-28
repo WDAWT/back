@@ -14,6 +14,7 @@ from src.domain.exceptions import (
     ForbiddenError,
     InvalidInputError,
     InvalidNutritionError,
+    InvalidQuantityError,
     NotFoundError,
 )
 from src.domain.model.food import Food, FoodUnit, search_words, searchable
@@ -26,6 +27,7 @@ from tests.unit.helpers import ADMIN, ALICE, BOB, RICE, a_meal
 
 SKYR = Nutrition(Decimal(62), carbs=Decimal(4), protein=Decimal(11), fat=Decimal("0.2"))
 CATALOGUE = Path("migrations/data/ciqual-2025.csv")
+WEIGHTS = Path("migrations/data/piece-weights.csv")
 
 
 @pytest.fixture
@@ -153,6 +155,42 @@ async def test_editing_keeps_what_is_not_mentioned(foods: FoodService, clock: Fa
     assert renamed == replace(skyr, name="Skyr vanille", updated_at=clock.now())
     assert renamed.search_text == "skyr vanille"
     assert corrected == replace(renamed, nutrition=replace(SKYR, fiber=Decimal(1)))
+
+
+async def test_the_weight_of_a_piece(foods: FoodService) -> None:
+    skyr = await foods.create(
+        ALICE, name="Skyr", unit=FoodUnit.GRAM, nutrition=SKYR, piece_weight=Decimal(140)
+    )
+
+    renamed = await foods.update(ALICE, skyr.id, name="Skyr nature")
+    lighter = await foods.update(ALICE, skyr.id, piece_weight=Decimal("99.5"))
+    with pytest.raises(InvalidQuantityError, match="weight of a piece must be more than 0"):
+        await foods.update(ALICE, skyr.id, piece_weight=Decimal(0))
+    with pytest.raises(InvalidQuantityError):
+        await foods.create(
+            ALICE, name="Oil", unit=FoodUnit.GRAM, nutrition=SKYR, piece_weight=Decimal(-1)
+        )
+
+    assert [each.piece_weight for each in (skyr, renamed, lighter)] == [140, 140, Decimal("99.5")]
+    assert await foods.of_user(ALICE) == [lighter]
+    assert (await foods.update(ALICE, skyr.id, piece_weight=None)).piece_weight is None
+
+
+def test_the_weights_of_the_catalogue() -> None:
+    """Each line is a food of the catalogue, with the same name so that a wrong code shows."""
+    with CATALOGUE.open(encoding="utf-8", newline="") as file:
+        names = {row["ciqual_code"]: row["name"] for row in csv.DictReader(file)}
+    with WEIGHTS.open(encoding="utf-8", newline="") as file:
+        rows = list(csv.DictReader(file))
+
+    assert len({row["ciqual_code"] for row in rows}) == len(rows) == 118
+    for row in rows:
+        assert row["name"] == names[row["ciqual_code"]]
+        assert 0 < Decimal(row["piece_weight"]) < 500
+    # An egg, its white, its yolk, a banana, and an average tomato.
+    weights = {row["ciqual_code"]: row["piece_weight"] for row in rows}
+    eaten = [weights[code] for code in ("22000", "22001", "22002", "13005", "20385")]
+    assert eaten == ["50", "33", "17", "118", "123"]
 
 
 async def test_the_unit_is_locked_once_a_meal_uses_the_food(

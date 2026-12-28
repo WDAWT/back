@@ -80,7 +80,7 @@ Every variable is described in [`.env.example`](.env.example) and validated at s
 
 ## Credits
 
-The catalogue of foods comes from the [Ciqual table 2025](https://ciqual.anses.fr) of Anses, the French agency for food safety. [What was changed](migrations/data/README.md).
+The catalogue of foods comes from the [Ciqual table 2025](https://ciqual.anses.fr) of Anses, the French agency for food safety. What one piece weighs comes from [FoodData Central](https://fdc.nal.usda.gov) of the USDA, the department of agriculture of the United States. [What was changed](migrations/data/README.md).
 
 ## License
 

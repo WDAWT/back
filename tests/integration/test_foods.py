@@ -32,7 +32,19 @@ async def test_a_food_of_the_catalogue(client: httpx.AsyncClient, alice: Headers
         "name_en": "French bean, cooked",
         "unit": "gram",
         "nutrition": {"energy_kcal": 29.4, "carbs": 3, "protein": 2, "fiber": 4, "fat": 0.17},
+        # Nobody counts them.
+        "piece_weight": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("name", "weight"),
+    [("Œuf dur", 50), ("Banane, chair sans peau, crue", 118), ("Radis rouge, cru", 4.5)],
+)
+async def test_the_foods_that_are_counted_have_a_weight(
+    client: httpx.AsyncClient, alice: Headers, name: str, weight: float
+) -> None:
+    assert (await find_food(client, alice, name))["piece_weight"] == weight
 
 
 @pytest.mark.parametrize(
@@ -153,6 +165,8 @@ async def test_editing_only_changes_what_is_sent(client: httpx.AsyncClient, alic
         ({"unit": "scoop"}, "validation_error"),
         ({"unit": None}, "validation_error"),
         ({"nutrition": None}, "validation_error"),
+        *(({"piece_weight": wrong}, "invalid_quantity") for wrong in (0, -1, 0.0001, 1e300)),
+        *(({"piece_weight": wrong}, "validation_error") for wrong in ("heavy", "NaN")),
         ({"nutrition": {"energy_kcal": 100}}, "validation_error"),
         *(
             ({"nutrition": {"energy_kcal": 1, "carbs": 1, "protein": 1, "fat": 1} | wrong}, code)
@@ -192,6 +206,21 @@ async def test_zero_can_be_written_in_many_ways(
 
     assert set(water["nutrition"].values()) == {0}
     assert (await client.get(MY_FOODS, headers=alice)).json() == [water]
+
+
+async def test_the_weight_of_a_piece(client: httpx.AsyncClient, alice: Headers) -> None:
+    egg = await add(client, alice, "foods", **SKYR | {"name": "Egg", "piece_weight": 62.5})
+    path = f"{FOODS}/{egg['id']}"
+
+    renamed = await client.patch(path, json={"name": "Egg of my hens"}, headers=alice)
+    corrected = await client.patch(path, json={"piece_weight": 60}, headers=alice)
+    cleared = await client.patch(path, json={"piece_weight": None}, headers=alice)
+
+    weights = [each.json()["piece_weight"] for each in (renamed, corrected, cleared)]
+    assert [egg["piece_weight"], *weights] == [62.5, 62.5, 60, None]
+    # An older front end does not send it.
+    without = {name: SKYR[name] for name in ("name", "unit", "nutrition")}
+    assert (await add(client, alice, "foods", **without))["piece_weight"] is None
 
 
 async def test_the_unit_is_locked_once_a_meal_uses_the_food(
