@@ -120,7 +120,7 @@ async def _hold_foods(
         for a in amounts
     ):
         raise InvalidInputError("A food does not exist, or belongs to someone else.")
-    return tuple(MealFood(found[a["food_id"]], a["quantity"]) for a in amounts)
+    return tuple(MealFood(found[a["food_id"]], a["quantity"], a.get("pieces")) for a in amounts)
 
 
 async def _hold_supplements(
@@ -135,7 +135,10 @@ async def _hold_supplements(
 
 
 def _amounts_of_foods(meal: Meal) -> list[FoodAmount]:
-    return [{"food_id": each.food.id, "quantity": each.quantity} for each in meal.foods]
+    return [
+        {"food_id": each.food.id, "quantity": each.quantity, "pieces": each.pieces}
+        for each in meal.foods
+    ]
 
 
 def _amounts_of_supplements(meal: Meal) -> list[SupplementAmount]:

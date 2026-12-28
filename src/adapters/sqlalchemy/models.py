@@ -241,12 +241,15 @@ class FoodRow(Base):
     protein: Mapped[Decimal]
     fiber: Mapped[Decimal | None]
     fat: Mapped[Decimal]
+    # In the same unit, for those that are counted, such as an egg.
+    piece_weight: Mapped[Decimal | None]
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 
     __table_args__ = (
         CheckConstraint("name <> ''", name="name_not_empty"),
         CheckConstraint("unit IN ('gram', 'milliliter')", name="unit"),
+        CheckConstraint("piece_weight > 0", name="piece_weight_positive"),
         CheckConstraint("num_nonnulls(owner_id, ciqual_code) = 1", name="owner_or_ciqual"),
         CheckConstraint("energy_kcal BETWEEN 0 AND 900", name="energy_kcal_range"),
         CheckConstraint(
@@ -295,6 +298,8 @@ class MealFoodRow(Base):
     )
     position: Mapped[int]
     quantity: Mapped[Decimal]
+    # How many of them make this quantity. Empty when it was weighed.
+    pieces: Mapped[Decimal | None]
 
     # In the same query as the quantity, so that both always speak of the same unit.
     food: Mapped[FoodRow] = relationship(lazy="joined", innerjoin=True, viewonly=True)
@@ -302,6 +307,7 @@ class MealFoodRow(Base):
     __table_args__ = (
         CheckConstraint("position >= 1", name="position_positive"),
         CheckConstraint("quantity > 0", name="quantity_positive"),
+        CheckConstraint("pieces > 0", name="pieces_positive"),
     )
     __mapper_args__ = MAY_BE_GONE
 

@@ -190,6 +190,8 @@ Recording a purchase locks its supplement, and so does changing the unit. Of two
 
 `searchable` cleans both what is stored and what is typed. The catalogue was written with it, and a test compares them: changing this function takes a migration that writes `search_text` again.
 
+A food can be counted instead of weighed. `piece_weight` is what the front end suggests for one piece, and the meal receives both the total `quantity` and the number of `pieces`. The API does not compare them with `piece_weight`: an egg can be bigger than usual.
+
 Nobody edits the catalogue, not even an admin. The food of someone else can appear in a public meal, but no search shows it, and nobody else can use it.
 
 ## Meals

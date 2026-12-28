@@ -47,6 +47,7 @@ class SqlAlchemyMealRepository(SqlAlchemyRepository[Meal, MealRow], MealReposito
                     food_id=each.food.id,
                     position=position,
                     quantity=each.quantity,
+                    pieces=each.pieces,
                 )
                 for position, each in enumerate(entity.foods, start=1)
             ],
@@ -73,7 +74,7 @@ def to_meal(row: MealRow) -> Meal:
         description=row.description,
         created_at=row.created_at,
         updated_at=row.updated_at,
-        foods=tuple(MealFood(to_food(each.food), each.quantity) for each in row.foods),
+        foods=tuple(MealFood(to_food(each.food), each.quantity, each.pieces) for each in row.foods),
         supplements=tuple(
             MealSupplement(
                 supplement_id=each.supplement_id,
