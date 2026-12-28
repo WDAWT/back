@@ -1,8 +1,8 @@
 # Working rules
 
-Backend of WDAWT, a site to share and track food supplements, meals, workouts, days and how members feel. The name is a joke: in the code, the word is always `supplement`, never `drug`.
+Backend of WDAWT, a site to share and track food supplements, meals, workouts, training progress, days and how members feel. The name is a joke: in the code, the word is always `supplement`, never `drug`.
 
-At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.6`).
+At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.7`).
 
 ## Who does what
 
@@ -102,8 +102,13 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - A supplement in a meal counts in its totals when it has a nutrition, but never changes the stock, which follows the dose.
 - Deleting a food, a supplement or a meal removes it from where it was used. The front end warns first.
 - A diet day is a model without a date, not a diary of what was eaten.
-- A workout is a program, not a record of what was lifted. It is public, like a meal.
-- The name of an exercise is free text: there is no catalogue.
+- A workout is a program, and it is public, like a meal. Validating it saves what was really lifted, which never changes the program.
+- What a member lifted, their exercises and their charts are private: nobody else reads them, not even an admin.
+- Each member has their own exercises, found or created from the names they type. There is no catalogue.
+- An exercise and its history outlive the workouts. Deleting one that was already done only takes it out of the list.
+- The volume is a number of sets for each muscle and each week, never a sum of kilos. An exercise has one main muscle.
+- A weight only compares with the same exercise and the same method: a curve never goes from a top set to a back-off set.
+- The records and the numbers of the charts are never stored.
 - A drop set whose weight does not go down is accepted. The front end warns, and never blocks.
 - A day holds one workout at most. When it is deleted, the day stays, and its owner chooses another one.
 - The health entries are shared by default, without a question before the first one. The form says who reads them, with a link to the setting.
@@ -113,4 +118,4 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - A supplement causes one e-mail when it reaches the threshold, never one each day. A purchase that leaves it below causes no other one: only the calendar moves.
 - The calendars only go through a file in the iCalendar format, for Apple Calendar and Outlook. The maintainer refuses any API of a calendar, any connected account and any paid service.
 - The event of the calendar never says how much is left: this belongs to the e-mail.
-- v0.2.0, v0.3.0, v0.4.0, v0.5.0 and v0.6.0 are each delivered in a single pull request per repository, at the request of the maintainer.
+- v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0 and v0.7.0 are each delivered in a single pull request per repository, at the request of the maintainer.

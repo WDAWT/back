@@ -16,7 +16,7 @@ from src.domain.exceptions import (
 )
 from src.domain.model.user import User
 from src.domain.model.workout import (
-    ExerciseSet,
+    PlannedSet,
     TrainingMethod,
     Workout,
     WorkoutChanges,
@@ -83,10 +83,18 @@ def of_method(method: TrainingMethod, exercises: int = 0, each: int = 0) -> Work
     )
 
 
-def with_set(changed: ExerciseSet, method: TrainingMethod = CLASSIC) -> WorkoutTask:
+def with_set(changed: PlannedSet, method: TrainingMethod = CLASSIC) -> WorkoutTask:
     task = of_method(method)
     first, *others = task.exercises
     return replace(task, exercises=(replace(first, sets=(changed, *first.sets[1:])), *others))
+
+
+def as_sent(workout: Workout) -> tuple[WorkoutTask, ...]:
+    """Without the ids of the exercises, which `test_exercises` checks."""
+    return tuple(
+        replace(task, exercises=tuple(replace(each, exercise_id=None) for each in task.exercises))
+        for task in workout.tasks
+    )
 
 
 async def test_a_workout_mixes_the_methods(workouts: WorkoutService, clock: FakeClock) -> None:
@@ -97,10 +105,11 @@ async def test_a_workout_mixes_the_methods(workouts: WorkoutService, clock: Fake
         owner_id=ALICE.id,
         name="Push",
         description="Monday",
-        tasks=PUSH,
+        tasks=workout.tasks,
         created_at=clock.now(),
         updated_at=clock.now(),
     )
+    assert as_sent(workout) == PUSH
     assert await workouts.get(workout.id) == workout
 
 
@@ -123,9 +132,11 @@ def test_the_methods_that_group_several_exercises() -> None:
             for method in GROUPS
             for rounds, rest in ((1, 0), (50, 3600))
         ),
-        with_set(ExerciseSet(1)),
-        with_set(ExerciseSet(1000, Decimal("0.001"), 0)),
-        with_set(ExerciseSet(10, Decimal("22.5"), 3600)),
+        with_set(PlannedSet(1)),
+        with_set(PlannedSet(1000, Decimal("0.001"), 0)),
+        with_set(PlannedSet(10, Decimal("22.5"), 3600)),
+        with_set(PlannedSet(8, reps_max=12)),
+        with_set(PlannedSet(1, reps_max=1000), CIRCUIT),
         # The front end warns, and the owner decides.
         a_task(DROP_SET, ("Curl", sets((10, 10), (10, 10), (12, 10)))),
         a_task(TOP_SET, ("Squat", sets((60, 5), (80, 8)))),
@@ -134,7 +145,7 @@ def test_the_methods_that_group_several_exercises() -> None:
 async def test_what_a_task_can_be_made_of(workouts: WorkoutService, task: WorkoutTask) -> None:
     workout = await workouts.create(ALICE, name="Legs", tasks=(task,))
 
-    assert workout.tasks == (task,)
+    assert as_sent(workout) == (task,)
 
 
 @pytest.mark.parametrize(
@@ -182,13 +193,17 @@ async def test_what_a_task_can_be_made_of(workouts: WorkoutService, task: Workou
         ),
         *((replace(of_method(method), rounds=1), "there are no rounds") for method in ONE_BY_ONE),
         *((replace(of_method(method), rest_seconds=1), "after each set") for method in ONE_BY_ONE),
-        *((with_set(ExerciseSet(10, None, 0), method), "after the round") for method in GROUPS),
-        *((with_set(ExerciseSet(reps)), "repetitions must be from 1") for reps in (0, -1, 1001)),
+        *((with_set(PlannedSet(10, None, 0), method), "after the round") for method in GROUPS),
         *(
-            (with_set(ExerciseSet(10, Decimal(weight))), "weight must be more than 0")
+            (with_set(PlannedSet(8, reps_max=most)), "A range of repetitions goes up")
+            for most in (8, 7, 0, 1001)
+        ),
+        *((with_set(PlannedSet(reps)), "repetitions must be from 1") for reps in (0, -1, 1001)),
+        *(
+            (with_set(PlannedSet(10, Decimal(weight))), "weight must be more than 0")
             for weight in ("0", "-5", "0.0001", "10000000")
         ),
-        *((with_set(ExerciseSet(10, None, rest)), "rest, in seconds") for rest in (-1, 3601)),
+        *((with_set(PlannedSet(10, None, rest)), "rest, in seconds") for rest in (-1, 3601)),
         *(
             (a_task(CLASSIC, (name, sets((20, 10)))), "name of an exercise")
             for name in ("", " \n", "x" * 101)
@@ -256,7 +271,8 @@ async def test_editing_keeps_what_is_not_mentioned_and_clears_what_is_none(
 
     assert described == replace(workout, description="Monday")
     assert renamed == replace(workout, name="Heavy", updated_at=clock.now())
-    assert shorter == replace(renamed, tasks=(FINISHER, BENCH))
+    assert as_sent(shorter) == (FINISHER, BENCH)
+    assert shorter == replace(renamed, tasks=(workout.tasks[4], workout.tasks[0]))
     assert await workouts.get(workout.id) == shorter
 
 

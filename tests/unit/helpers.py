@@ -1,21 +1,30 @@
 """What several unit tests need. Nothing changes the people, so they can be shared."""
 
 from collections.abc import Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID, uuid4
 
+from src.domain.model.exercise import LoggedSet
 from src.domain.model.food import Food, FoodUnit
 from src.domain.model.meal import Meal, MealFood, MealSupplement
 from src.domain.model.nutrition import Nutrition
 from src.domain.model.restock import Restock
 from src.domain.model.supplement import Dose, DoseUnit, Supplement
 from src.domain.model.user import Role, User
-from src.domain.model.workout import Exercise, ExerciseSet, TrainingMethod, Workout, WorkoutTask
+from src.domain.model.workout import (
+    PlannedExercise,
+    PlannedSet,
+    TrainingMethod,
+    Workout,
+    WorkoutTask,
+)
+from src.domain.model.workout_log import LoggedExercise, LoggedTask, WorkoutLog
 from tests.fakes.clock import FakeClock
 from tests.fakes.unit_of_work import InMemoryUnitOfWork
 
 CREATED = datetime(2027, 1, 1, tzinfo=UTC)
+FIRST_DAY = CREATED.date()
 
 
 def a_user(name: str, *roles: Role) -> User:
@@ -128,23 +137,23 @@ def a_meal(
 
 def sets(
     *each: tuple[float | None, int] | tuple[float | None, int, int],
-) -> tuple[ExerciseSet, ...]:
+) -> tuple[PlannedSet, ...]:
     """The weight, the repetitions and the rest of each."""
     return tuple(
-        ExerciseSet(reps, None if weight is None else Decimal(str(weight)), *rest)
+        PlannedSet(reps, None if weight is None else Decimal(str(weight)), *rest)
         for weight, reps, *rest in each
     )
 
 
 def a_task(
     method: TrainingMethod = TrainingMethod.CLASSIC,
-    *exercises: tuple[str, tuple[ExerciseSet, ...]],
+    *exercises: tuple[str, tuple[PlannedSet, ...]],
     rounds: int | None = None,
     rest: int | None = None,
 ) -> WorkoutTask:
     return WorkoutTask(
         method,
-        tuple(Exercise(name, each) for name, each in exercises),
+        tuple(PlannedExercise(name, each) for name, each in exercises),
         rounds=rounds,
         rest_seconds=rest,
     )
@@ -159,6 +168,36 @@ def a_workout(owner: User, name: str = "Legs", *tasks: WorkoutTask) -> Workout:
         owner_id=owner.id,
         name=name,
         tasks=tasks or (SQUATS,),
+        created_at=CREATED,
+        updated_at=CREATED,
+    )
+
+
+def done(*each: tuple[float | None, int]) -> tuple[LoggedSet, ...]:
+    """The weight and the repetitions of each set."""
+    return tuple(
+        LoggedSet(reps, None if weight is None else Decimal(str(weight))) for weight, reps in each
+    )
+
+
+def a_log(
+    owner: User,
+    *tasks: tuple[TrainingMethod, dict[UUID, tuple[LoggedSet, ...]]],
+    done_on: date = FIRST_DAY,
+    workout: Workout | None = None,
+    name: str = "Legs",
+) -> WorkoutLog:
+    """What was done of each exercise, by its id."""
+    return WorkoutLog(
+        id=uuid4(),
+        owner_id=owner.id,
+        workout_id=None if workout is None else workout.id,
+        workout_name=name if workout is None else workout.name,
+        done_on=done_on,
+        tasks=tuple(
+            LoggedTask(method, tuple(LoggedExercise(*each) for each in exercises.items()))
+            for method, exercises in tasks
+        ),
         created_at=CREATED,
         updated_at=CREATED,
     )
