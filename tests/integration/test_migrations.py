@@ -124,6 +124,43 @@ def test_the_names_already_typed_become_exercises(empty_database_url: str) -> No
     ]
 
 
+V0_7_2 = """
+INSERT INTO users (id, email, username, password_hash, roles, restock_reminders_enabled,
+    created_at, updated_at)
+VALUES (uuidv7(), 'alice@example.com', 'Alice', 'hash', '{user}', false, now(), now());
+INSERT INTO exercises (id, owner_id, name, muscle, hidden, created_at, updated_at)
+SELECT ('00000000-0000-7000-8000-00000000000' || day)::uuid, users.id, title, trained, removed,
+    now(), timestamptz '2027-01-01' + day * interval '1 day'
+FROM users, (VALUES
+    (1, 'Pull', 'back', true), (2, 'PULL', 'biceps', false), (3, 'pull', 'chest', true),
+    (4, repeat('x', 100), 'back', true), (5, repeat('X', 100), 'chest', true),
+    (6, 'Dips', 'chest', true)
+) AS created (day, title, trained, removed)
+"""
+
+
+def test_going_back_keeps_every_exercise(empty_database_url: str) -> None:
+    """Several with the same name can have left the list, and the former index refuses them."""
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "c4e81b6f03da")
+    run(empty_database_url, *V0_7_2.split(";"))
+
+    command.downgrade(config, "7a0c52e9d1b6")
+
+    names = "SELECT name, muscle, hidden FROM exercises ORDER BY id"
+    kept = [
+        ("Pull (000000000001)", "back", True),
+        ("PULL", "biceps", False),
+        ("pull (000000000003)", "chest", True),
+        ("x" * 85 + " (000000000004)", "back", True),
+        ("X" * 100, "chest", True),
+        ("Dips", "chest", True),
+    ]
+    assert run(empty_database_url, names) == kept
+    command.upgrade(config, "head")
+    assert run(empty_database_url, names) == kept
+
+
 def test_the_catalogue_says_what_a_piece_weighs(empty_database_url: str) -> None:
     config = alembic_config(empty_database_url)
     weights = "SELECT count(*), count(piece_weight), sum(piece_weight) FROM foods"

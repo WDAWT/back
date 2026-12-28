@@ -480,9 +480,11 @@ class InMemoryExerciseRepository(ExerciseRepository):
             best=max(sets, key=lambda each: each.rank, default=None),
         )
 
-    async def named(self, owner_id: UUID, names: Collection[str]) -> dict[str, Exercise]:
-        own = {each.name.lower(): each for each in await self.lock_all(owner_id)}
-        return {name: own[name.lower()] for name in names if name.lower() in own}
+    async def named(self, owner_id: UUID, names: Collection[str]) -> dict[str, list[Exercise]]:
+        own = sorted(await self.of_owner(owner_id), key=lambda each: each.updated_at, reverse=True)
+        own.sort(key=lambda each: each.hidden)
+        found = {name: [e for e in own if e.name.lower() == name.lower()] for name in names}
+        return {name: exercises for name, exercises in found.items() if exercises}
 
     async def is_planned(self, exercise_id: UUID) -> bool:
         return any(
@@ -529,6 +531,7 @@ class InMemoryExerciseRepository(ExerciseRepository):
         for each in self._exercises.values():
             if (
                 each.id != exercise.id
+                and not (each.hidden or exercise.hidden)
                 and each.owner_id == exercise.owner_id
                 and each.name.lower() == exercise.name.lower()
             ):

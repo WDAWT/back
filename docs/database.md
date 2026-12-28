@@ -573,14 +573,15 @@ What each member trains with. An exercise belongs to them, and not to a workout:
 | Column | Type | Constraints | Purpose |
 |---|---|---|---|
 | `id` | `uuid` | primary key | Identifier |
-| `owner_id` | `uuid` | references `users`, unique with `name` | Whose it is |
-| `name` | `varchar(100)` | not empty, unique for its owner ignoring case | What they call it, such as "Développé couché" |
+| `owner_id` | `uuid` | references `users`, index | Whose it is |
+| `name` | `varchar(100)` | not empty, unique in the list of its owner ignoring case | What they call it, such as "Développé couché" |
 | `muscle` | `varchar(20)` | optional, `chest`, `back`, `shoulders`, `traps`, `biceps`, `triceps`, `forearms`, `abs`, `quads`, `hamstrings`, `glutes`, `calves` or `other` | The main one, which every set counts for. Empty until the owner says it |
-| `hidden` | `boolean` | | Whether the owner removed it from their list. Its history stays |
+| `hidden` | `boolean` | | Whether the owner removed it from their list. Its history stays, and its name is free again |
 | `created_at`, `updated_at` | `timestamptz` | | Creation and last change |
 
 - The migration that creates the table makes one exercise of each name that a member had typed in their workouts, whatever its case.
 - An exercise that a workout or a log contains cannot be deleted (`NO ACTION`): the application hides it when it was already done, and refuses when a workout still contains it. The constraint is `DEFERRABLE INITIALLY DEFERRED`: it is checked at the end of the transaction, because deleting an account deletes the exercises and what contains them, in any order.
+- The unique index only covers the exercises of the list (`WHERE NOT hidden`). Someone who deletes "Pull-up" for the back, then creates "Pull-up" for the biceps, has two exercises: what was already lifted stays with the back.
 - Merging two exercises moves the workouts, the logs and the charts of one to the other, then deletes it.
 
 ### `workout_logs`
@@ -833,6 +834,7 @@ A weight or a number of repetitions only compares with the same exercise and the
 - **`kind` is stored** instead of guessed from what the day contains: a day can lose all its meals or its workout, and it stays what its owner chose.
 - **`diet_days` keeps its name**, even for a day without a meal: renaming it would break the previous version during a deployment.
 - **An exercise is a row of its own** instead of a name in each workout: the history of "Développé couché" is the same in every workout, and it survives all of them.
+- **A deleted exercise keeps its name and its muscle** instead of giving its history to the next one with this name: the sets already done would count for another muscle, months later.
 - **What was done is not linked to a set of the workout**, but to the exercise: the sets of a workout are replaced each time it is edited, and what was lifted must not change with them.
 - **`workout_name` and `method` are copied in the logs**: a log says what happened on that day. The name of the exercise is not copied: renaming it corrects it everywhere.
 - **One main muscle for each exercise** instead of several with shares: the volume of a muscle stays a number of sets that anyone can count again.

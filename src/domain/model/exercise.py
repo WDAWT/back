@@ -1,5 +1,6 @@
 """What a member trains with. An exercise belongs to them, not to the workouts it is in."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
@@ -39,7 +40,8 @@ class ExerciseChanges(TypedDict, total=False):
 class Exercise:
     id: UUID
     owner_id: UUID
-    # A member has one exercise with this name, whatever its case.
+    # A member has one exercise with this name in their list, whatever its case. Those that left the
+    # list can have it too, each with its own muscle and its own history.
     name: str
     created_at: datetime
     updated_at: datetime
@@ -79,6 +81,20 @@ class ExerciseSummary:
     last_done_on: date | None = None
     # Of all the methods.
     best: LoggedSet | None = None
+
+
+def same_exercise(named: Sequence[Exercise], muscle: Muscle | None) -> Exercise | None:
+    """Of those that have a name, as `ExerciseRepository.named` sorts them, the one that its owner
+    means with this muscle. `None` when they did not say it.
+
+    It is the one in their list. Without it, it is one that left the list, unless it works another
+    muscle: this is then another exercise, and what was done stays with the former one.
+    """
+    if named and (muscle is None or not named[0].hidden):
+        return named[0]
+    return next(
+        (each for wanted in (muscle, None) for each in named if each.muscle is wanted), None
+    )
 
 
 def clean_exercise_name(name: str) -> str:

@@ -18,6 +18,7 @@ from src.domain.model.exercise import (
     ExerciseSummary,
     Muscle,
     clean_exercise_name,
+    same_exercise,
 )
 from src.domain.model.user import User
 from src.domain.model.workout import PlannedExercise, WorkoutTask
@@ -41,11 +42,12 @@ class ExerciseService:
             return await work.exercises.summaries(user.id)
 
     async def create(self, owner: User, *, name: str, muscle: Muscle | None = None) -> Exercise:
-        """One that left the list comes back, with its history."""
+        """One that left the list comes back with its history, unless it worked another muscle."""
         name, now = clean_exercise_name(name), self._clock.now()
         async with self._unit_of_work() as work:
             await work.users.lock(owner.id)
-            former = (await work.exercises.named(owner.id, [name])).get(name)
+            named = await work.exercises.named(owner.id, [name])
+            former = same_exercise(named.get(name, ()), muscle)
             if former is not None:
                 if not former.hidden:
                     raise ExerciseExistsError
@@ -66,10 +68,18 @@ class ExerciseService:
     async def update(
         self, user: User, exercise_id: UUID, **changes: Unpack[ExerciseChanges]
     ) -> Exercise:
-        """A new name shows everywhere, the workouts already validated included."""
+        """A new name shows everywhere, the workouts already validated included.
+
+        A name that already means another exercise is refused: `merge` them if they are the same.
+        """
         async with self._unit_of_work() as work:
             exercise = await _lock_own(work, user, exercise_id)
             updated = replace(exercise, **changes, updated_at=self._clock.now()).cleaned()
+            if updated.name != exercise.name:
+                named = await work.exercises.named(user.id, [updated.name])
+                other = same_exercise(named.get(updated.name, ()), updated.muscle)
+                if other is not None and other.id != exercise.id:
+                    raise ExerciseExistsError
             await work.exercises.update(updated)
             await work.commit()
         return updated
@@ -92,12 +102,17 @@ class ExerciseService:
             await work.commit()
 
     async def merge(self, user: User, exercise_id: UUID, name: str) -> Exercise:
-        """Into the exercise that has this name, which keeps its own spelling and its own muscle."""
+        """Into the exercise that has this name, which keeps its own spelling and its own muscle.
+
+        It can be the name of both: the list has one, and one that left it works the same muscle.
+        """
         async with self._unit_of_work() as work:
             merged = await _lock_own(work, user, exercise_id)
             name = clean_exercise_name(name)
-            kept = (await work.exercises.named(user.id, [name])).get(name)
-            if kept is None or kept.id == merged.id:
+            named = await work.exercises.named(user.id, [name])
+            others = [each for each in named.get(name, ()) if each.id != merged.id]
+            kept = same_exercise(others, merged.muscle)
+            if kept is None:
                 raise InvalidInputError("You have no other exercise with this name.")
             kept = replace(
                 await work.exercises.lock(kept.id),
@@ -105,13 +120,14 @@ class ExerciseService:
                 hidden=kept.hidden and merged.hidden,
                 updated_at=self._clock.now(),
             )
-            await work.exercises.update(kept)
             await work.exercises.replace(merged.id, by=kept.id)
             for chart in await work.charts.lock_all(user.id):
                 settings = chart.settings.merging(merged.id, into=kept.id)
                 if settings != chart.settings:
                     await work.charts.update(replace(chart, settings=settings))
             await work.exercises.delete(merged.id)
+            # Last: the list never has the same name twice.
+            await work.exercises.update(kept)
             await work.commit()
         return kept
 
@@ -138,30 +154,38 @@ async def with_own_exercises(
     Only once the owner is locked: two workouts saved together would create the same one twice.
     """
     planned = [exercise for task in tasks for exercise in task.exercises]
-    own = dict(await work.exercises.named(owner_id, {each.name for each in planned}))
-    for each in planned:
-        exercise = own.get(each.name)
+    names = {each.name for each in planned}
+    own = dict(await work.exercises.named(owner_id, names))
+    changed = False
+    # The same exercise can be there twice. The one that says its muscle chooses between those that
+    # left the list.
+    for each in sorted(planned, key=lambda each: each.name in own and each.muscle is None):
+        if changed:
+            # The one before can have the same name in another case. Only the database compares the
+            # names: Python would not write all of them the same in lower case.
+            own |= await work.exercises.named(owner_id, [each.name])
+        exercise = same_exercise(own.get(each.name, ()), each.muscle)
         if exercise is None:
-            # Perhaps one just created here, in another case. Only the database compares the names:
-            # Python would not write all of them the same in lower case.
-            exercise = (await work.exercises.named(owner_id, [each.name])).get(each.name)
-        if exercise is None:
-            exercise = _new(owner_id, each.name, each.muscle, now)
-            await work.exercises.add(exercise)
+            await work.exercises.add(_new(owner_id, each.name, each.muscle, now))
         elif exercise.hidden or (exercise.muscle is None and each.muscle is not None):
-            exercise = replace(
-                await work.exercises.lock(exercise.id),
-                muscle=exercise.muscle or each.muscle,
-                # Used again, so it comes back in the list.
-                hidden=False,
-                updated_at=now,
+            await work.exercises.update(
+                replace(
+                    await work.exercises.lock(exercise.id),
+                    muscle=exercise.muscle or each.muscle,
+                    # Used again, so it comes back in the list.
+                    hidden=False,
+                    updated_at=now,
+                )
             )
-            await work.exercises.update(exercise)
-            own |= {name: exercise for name, same in own.items() if same.id == exercise.id}
-        own[each.name] = exercise
+        else:
+            continue
+        changed = True
+    if changed:
+        own |= await work.exercises.named(owner_id, names)
 
     def owned(each: PlannedExercise) -> PlannedExercise:
-        exercise = own[each.name]
+        # All of them are in the list by now.
+        exercise = own[each.name][0]
         return replace(each, name=exercise.name, muscle=exercise.muscle, exercise_id=exercise.id)
 
     return tuple(replace(task, exercises=tuple(map(owned, task.exercises))) for task in tasks)

@@ -1,5 +1,5 @@
 from abc import ABC, abstractmethod
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from uuid import UUID
 
 from src.domain.model.exercise import Exercise, ExerciseSummary
@@ -36,8 +36,14 @@ class ExerciseRepository(ABC):
         """The list of an owner, in alphabetical order, without what is `hidden`."""
 
     @abstractmethod
-    async def named(self, owner_id: UUID, names: Collection[str]) -> Mapping[str, Exercise]:
-        """The one that has each of these names, whatever its case. Unknown names are left out."""
+    async def named(
+        self, owner_id: UUID, names: Collection[str]
+    ) -> Mapping[str, Sequence[Exercise]]:
+        """Those that have each of these names, whatever its case. Unknown names are left out.
+
+        The one in the list comes first, then those that left it, from the last changed to the
+        first.
+        """
 
     @abstractmethod
     async def is_planned(self, exercise_id: UUID) -> bool:
@@ -49,7 +55,7 @@ class ExerciseRepository(ABC):
 
     @abstractmethod
     async def add(self, exercise: Exercise) -> None:
-        """Raises `ExerciseExistsError`."""
+        """Raises `ExerciseExistsError` if the list already has this name."""
 
     @abstractmethod
     async def update(self, exercise: Exercise) -> None:

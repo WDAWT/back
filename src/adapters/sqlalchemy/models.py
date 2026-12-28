@@ -22,6 +22,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     func,
+    text,
     true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -340,7 +341,7 @@ class ExerciseRow(Base):
     __tablename__ = "exercises"
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
-    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     muscle: Mapped[str | None] = mapped_column(String(20))
     hidden: Mapped[bool]
@@ -354,9 +355,15 @@ class ExerciseRow(Base):
             " 'abs', 'quads', 'hamstrings', 'glutes', 'calves', 'other')",
             name="muscle",
         ),
-        # Like the usernames: "Bench" and "bench" are the same exercise. It also serves the foreign
-        # key.
-        Index("uq_exercises_owner_id_name", owner_id, func.lower(name), unique=True),
+        # Like the usernames: "Bench" and "bench" are the same exercise. Only in the list: one that
+        # left it keeps its name and its history, next to a new one for another muscle.
+        Index(
+            "uq_exercises_owner_id_name",
+            owner_id,
+            func.lower(name),
+            unique=True,
+            postgresql_where=text("NOT hidden"),
+        ),
     )
 
 

@@ -575,6 +575,8 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (exercise(owner_id=uuid4()), "fk_exercises_owner_id_users"),
         (exercise(name=""), "ck_exercises_name_not_empty"),
         (exercise(name="BENCH press"), "uq_exercises_owner_id_name"),
+        # One that left the list can have the same name.
+        (exercise(name="BENCH press", hidden=True, muscle="heart"), "ck_exercises_muscle"),
         (exercise(muscle="heart"), "ck_exercises_muscle"),
         (log(owner_id=uuid4()), "fk_workout_logs_owner_id_users"),
         (log(workout_id=uuid4()), "fk_workout_logs_workout_id_workouts"),

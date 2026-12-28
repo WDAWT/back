@@ -225,7 +225,9 @@ The exercises of a member are created by themselves: a workout is sent with thei
 - The list is private. The others only see the names and the muscles, in the public workouts.
 - A new name shows everywhere, in the validated workouts too. The name of another exercise is refused with `exercise_exists`: the front end then offers `POST /exercises/{id}/merge`.
 - Merging gives the workouts, the history and the charts of one to the other, which keeps its name and its muscle. Nothing can undo it.
-- An exercise that a workout still contains cannot be deleted (`exercise_in_use`). One that was already done leaves the list, with its history on the charts, and comes back with it as soon as its name is used again.
+- An exercise that a workout still contains cannot be deleted (`exercise_in_use`). One that was already done leaves the list, with its history on the charts, and can come back with it.
+- `same_exercise` says which one a name means: the one in the list, or else one that left it. With the same muscle, or if the request gives none, it comes back with its history. With another muscle it is another exercise, which starts from nothing, and what was done stays with the former one. Adding, renaming, merging and saving a workout all follow this rule, and a unique index only refuses the same name twice in the list.
+- Changing the `muscle` of an exercise is a correction: it applies to everything already done. It never joins two histories by itself, because it could not be undone. When it gives an exercise the name and the muscle of one that left the list, merging the first into its own name joins them.
 
 ## Validated workouts
 

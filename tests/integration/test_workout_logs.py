@@ -498,6 +498,92 @@ async def test_an_exercise_keeps_its_history(
     assert (await exercises())["BENCH"] == merged | {"name": "BENCH", "workouts": []}
 
 
+async def test_an_exercise_added_again_for_another_muscle(
+    client: httpx.AsyncClient, alice: Headers, push: dict[str, Any]
+) -> None:
+    """The bug of v0.7.0: the former sets went to the new muscle with their exercise."""
+
+    async def volume() -> dict[str, int]:
+        response = await client.post(
+            f"{API}/users/me/charts/preview",
+            params={"week": ago(1)},
+            json={"indicators": ["volume"]},
+            headers=alice,
+        )
+        assert response.status_code == 200, response.text
+        return {row["muscle"]: row["sets"] for row in response.json()["week"]["muscles"]}
+
+    async def trained() -> list[tuple[str, str, str]]:
+        """From the last workout to the first."""
+        return [
+            (each["exercise_id"], each["name"], each["muscle"])
+            for log in (await mine(client, alice))["items"]
+            for task in log["tasks"]
+            for each in task["exercises"]
+        ]
+
+    bench = ids_of(push)[0]
+    await validate(client, alice, push, **done(push, (60, 5), (60, 5)))
+    await client.delete(f"{API}/workouts/{push['id']}", headers=alice)
+    assert (await client.delete(f"{API}/exercises/{bench}", headers=alice)).status_code == 204
+
+    # Through a workout, as most exercises are added.
+    [task, _] = TASKS
+    changed = [task | {"exercises": [task["exercises"][0] | {"muscle": "triceps"}]}]  # type: ignore[index, operator]
+    again = await add(client, alice, "workouts", name="Push", tasks=changed)
+    new = ids_of(again)[0]
+
+    assert new != bench
+    assert await trained() == [(bench, "Bench", "chest")]
+    assert await volume() == {"chest": 2}
+    listed = (await client.get(f"{API}/users/me/exercises", headers=alice)).json()
+    [found] = [each for each in listed if each["name"] == "Bench"]
+    assert (found["id"], found["muscle"]) == (new, "triceps")
+    assert (found["times_done"], found["best_set"]) == (0, None)
+    path = f"{API}/workouts/{again['id']}/last-performances"
+    [first] = (await client.get(path, headers=alice)).json()["tasks"]
+    assert [each["last"] for each in first["exercises"]] == [None]
+
+    # Heavier than ever, but the first time of this one: there is nothing to beat.
+    log = await validate(client, alice, again, **done(again, (70, 10)))
+    assert log["records"] == []
+    assert {*await trained()} == {(new, "Bench", "triceps"), (bench, "Bench", "chest")}
+    assert await volume() == {"chest": 2, "triceps": 1}
+
+    # The former one comes back with its own muscle, once the new one leaves its place.
+    await client.delete(f"{API}/workouts/{again['id']}", headers=alice)
+    assert (await client.delete(f"{API}/exercises/{new}", headers=alice)).status_code == 204
+    back = await add(client, alice, "exercises", name="Bench", muscle="chest")
+    assert back["id"] == bench
+    assert await volume() == {"chest": 2, "triceps": 1}
+
+
+async def test_the_history_of_a_deleted_exercise_comes_back_by_merging(
+    client: httpx.AsyncClient, alice: Headers, push: dict[str, Any]
+) -> None:
+    """It was added again with a wrong muscle, and done before the correction."""
+    former = ids_of(push)[0]
+    await validate(client, alice, push, **done(push, (60, 5)))
+    await client.delete(f"{API}/workouts/{push['id']}", headers=alice)
+    await client.delete(f"{API}/exercises/{former}", headers=alice)
+    [task, _] = TASKS
+    changed = [task | {"exercises": [task["exercises"][0] | {"muscle": "triceps"}]}]  # type: ignore[index, operator]
+    again = await add(client, alice, "workouts", name="Push", tasks=changed)
+    await validate(client, alice, again, **done(again, (70, 5)))
+    path = f"{API}/exercises/{ids_of(again)[0]}"
+
+    refused = await client.post(f"{path}/merge", json={"name": "Bench"}, headers=alice)
+    await client.patch(path, json={"muscle": "chest"}, headers=alice)
+    merged = await client.post(f"{path}/merge", json={"name": "Bench"}, headers=alice)
+
+    assert (refused.status_code, refused.json()["code"]) == (422, "invalid_input")
+    assert merged.json() == {"id": former, "name": "Bench", "muscle": "chest"}
+    listed = (await client.get(f"{API}/users/me/exercises", headers=alice)).json()
+    [found] = [each for each in listed if each["name"] == "Bench"]
+    assert (found["id"], found["times_done"]) == (former, 2)
+    assert found["workouts"] == ["Push"]
+
+
 @pytest.mark.parametrize(
     ("table", "nth"),
     # The first query on the logs is the one that starts the snapshot.

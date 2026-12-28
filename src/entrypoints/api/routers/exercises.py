@@ -51,7 +51,9 @@ async def create_exercise(
 ) -> ExerciseResponse:
     """A workout also adds the exercises that it names and that you do not have.
 
-    An exercise that you had deleted comes back with its history.
+    An exercise that you had deleted comes back with its history if you give the same muscle, or
+    none. With another muscle, you get a new exercise: what you already did stays with the former
+    one and its muscle.
     """
     return ExerciseResponse.of(await services.exercises.create(user, **body.model_dump()))
 
@@ -66,7 +68,9 @@ async def edit_exercise(
 ) -> ExerciseResponse:
     """Send only what changes. It shows everywhere, in the workouts already validated too.
 
-    `exercise_exists` means that another one has this name: merge them if they are the same.
+    `exercise_exists` means that another one has this name, in your list or among those that you
+    deleted: merge them if they are the same. One that you deleted only counts with the same muscle:
+    when you send both, change the muscle first, then merge.
     """
     return ExerciseResponse.of(
         await services.exercises.update(user, exercise_id, **body.model_dump())
@@ -83,6 +87,9 @@ async def merge_exercise(
 ) -> ExerciseResponse:
     """For two names of the same exercise. The one in the path disappears: the other one takes its
     place in your workouts, in those already validated and in your charts. It cannot be undone.
+
+    `name` can be the one of an exercise that you deleted, when it works the same muscle. Both can
+    have this name: the one in the path then gives its place back to the one that you deleted.
 
     Returns the one that stays. It keeps its name, and its muscle if it has one.
     """

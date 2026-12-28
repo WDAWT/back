@@ -7,7 +7,7 @@ from pydantic import MISSING, BaseModel, ConfigDict, Field
 from src.domain.model.exercise import Exercise, ExerciseSummary, LoggedSet, Muscle
 from src.entrypoints.api.schemas.base import RequestBody
 
-NAME = "1 to 100 characters. You have only one exercise with this name, whatever its case"
+NAME = "1 to 100 characters. Your list has only one exercise with this name, whatever its case"
 MUSCLE = "The main one, which the sets count for. `null` until you say it"
 NO_MUSCLE = "`null` to say it later"
 

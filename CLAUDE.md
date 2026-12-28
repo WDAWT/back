@@ -106,6 +106,8 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - What a member lifted, their exercises and their charts are private: nobody else reads them, not even an admin.
 - Each member has their own exercises, found or created from the names they type. There is no catalogue.
 - An exercise and its history outlive the workouts. Deleting one that was already done only takes it out of the list.
+- An exercise deleted then created again comes back with its history, unless it is given another muscle: it is then a new one, and the former sets keep their muscle.
+- A food is weighed or counted. Counting only helps to type: the quantity is always saved in grams or milliliters too. The API never says what a piece must weigh.
 - The volume is a number of sets for each muscle and each week, never a sum of kilos. An exercise has one main muscle.
 - A weight only compares with the same exercise and the same method: a curve never goes from a top set to a back-off set.
 - The records and the numbers of the charts are never stored.
@@ -118,4 +120,4 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - A supplement causes one e-mail when it reaches the threshold, never one each day. A purchase that leaves it below causes no other one: only the calendar moves.
 - The calendars only go through a file in the iCalendar format, for Apple Calendar and Outlook. The maintainer refuses any API of a calendar, any connected account and any paid service.
 - The event of the calendar never says how much is left: this belongs to the e-mail.
-- v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0 and v0.7.0 are each delivered in a single pull request per repository, at the request of the maintainer.
+- v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0 and the corrections that follow it are each delivered in a single pull request per repository, at the request of the maintainer.

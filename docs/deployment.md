@@ -203,7 +203,12 @@ Put nothing after the API, neither a later wave nor a `PostSync` hook: Argo CD w
 
 To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
 
-To go back from v0.7 to v0.6.0, there are two ways:
+To go back to v0.7.0 from a later v0.7, there are two ways:
+
+- **Keep the pieces and the exercises**: deploy the older API without its migration job. It works on the newer schema. It does not know the pieces: a food whose grams it changes keeps its former number of them. The totals stay right, and saving the meal again with the newer version corrects it. It can also refuse to save a workout that names an exercise which exists twice, once in the list and once deleted.
+- **Undo the schema**: `alembic downgrade b3f60d2e8a47`, with the newer image. The meals keep their grams and lose their pieces, the foods lose the weight of a piece, and two exercises with the same name get different ones.
+
+To go back from v0.7 to v0.6.0, there are two ways too:
 
 - **Keep the validated workouts and the charts**: deploy the older API without its migration job. It shows everything on the newer schema, but answers an error to someone who creates a workout or changes its tasks. An exercise renamed since shows its former name. Everything comes back with v0.7.
 - **Undo the schema**: `alembic downgrade 4e1a7d93b5c2`, with the v0.7 image. This deletes the validated workouts, the charts and the muscles. The workouts stay, and a range such as 8-12 repetitions becomes 8.
