@@ -2,6 +2,7 @@ from typing import Self
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from src.adapters.sqlalchemy.chart_repository import SqlAlchemyChartRepository
 from src.adapters.sqlalchemy.daily_email_repository import SqlAlchemyDailyEmailRepository
 from src.adapters.sqlalchemy.diet_day_repository import SqlAlchemyDietDayRepository
 from src.adapters.sqlalchemy.email_link_repository import SqlAlchemyEmailLinkRepository
@@ -40,6 +41,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.exercises = SqlAlchemyExerciseRepository(self._session)
         self.workouts = SqlAlchemyWorkoutRepository(self._session)
         self.workout_logs = SqlAlchemyWorkoutLogRepository(self._session)
+        self.charts = SqlAlchemyChartRepository(self._session)
         self.diet_days = SqlAlchemyDietDayRepository(self._session)
         self.email_links = SqlAlchemyEmailLinkRepository(self._session)
         self.daily_emails = SqlAlchemyDailyEmailRepository(self._session)

@@ -124,6 +124,15 @@ class FutureWorkoutError(InvalidInputError):
         super().__init__("A workout cannot be validated for a day to come.")
 
 
+class NothingToDrawError(InvalidInputError):
+    """Of a chart. 100 kg at the squat and 8 kg at the curl do not add up."""
+
+    code = "nothing_to_draw"
+
+    def __init__(self) -> None:
+        super().__init__("Choose at least one exercise or one muscle for this indicator.")
+
+
 class EmptyHealthEntryError(InvalidInputError):
     code = "empty_health_entry"
 

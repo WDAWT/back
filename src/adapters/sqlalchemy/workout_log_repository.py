@@ -1,5 +1,6 @@
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from dataclasses import replace
 from datetime import date
 from itertools import groupby
 from typing import Any
@@ -9,6 +10,7 @@ from sqlalchemy import (
     ColumnElement,
     Row,
     Select,
+    SQLColumnExpression,
     String,
     Uuid,
     and_,
@@ -19,7 +21,7 @@ from sqlalchemy import (
     select,
     tuple_,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, distinct_on
+from sqlalchemy.dialects.postgresql import ARRAY, aggregate_order_by, distinct_on
 from sqlalchemy.sql.elements import Over
 from sqlalchemy.types import TypeEngine
 
@@ -30,6 +32,7 @@ from src.adapters.sqlalchemy.models import (
     WorkoutLogSetRow,
 )
 from src.adapters.sqlalchemy.repository import SqlAlchemyRepository
+from src.domain.model.chart_data import Lift, Trace, Track
 from src.domain.model.exercise import LoggedSet
 from src.domain.model.page import Page
 from src.domain.model.workout import TrainingMethod
@@ -190,6 +193,27 @@ class SqlAlchemyWorkoutLogRepository(
             for row, key in zip(found, keys, strict=True)
         ]
 
+    async def traces(self, owner_id: UUID) -> list[Trace]:
+        method = lift_method().label("method")
+        rows = await self._session.execute(
+            select(
+                WorkoutLogExerciseRow.exercise_id,
+                method,
+                WorkoutLogRow.workout_name,
+                func.min(WorkoutLogRow.done_on).label("first_on"),
+                func.bool_and(WorkoutLogRow.workout_id.is_(None)).label("is_deleted"),
+            )
+            .join(WorkoutLogExerciseRow, WorkoutLogExerciseRow.log_id == WorkoutLogRow.id)
+            .join(WorkoutLogSetRow, WorkoutLogSetRow.log_exercise_id == WorkoutLogExerciseRow.id)
+            .where(WorkoutLogRow.owner_id == owner_id)
+            .group_by(WorkoutLogExerciseRow.exercise_id, method, WorkoutLogRow.workout_name)
+        )
+        return [Trace(_to_track(row), row.first_on, row.is_deleted) for row in rows]
+
+    async def lifts(self, owner_id: UUID, since: date) -> list[Lift]:
+        rows = await self._session.execute(_lifts(owner_id, since))
+        return [_to_lift(row) for row in rows]
+
     async def update(self, entity: WorkoutLog) -> None:
         # The one that `lock` read, so without another query.
         row = await self._session.get_one(WorkoutLogRow, entity.id)
@@ -274,6 +298,96 @@ def lift_method() -> ColumnElement[str]:
         WorkoutLogExerciseRow.method == TrainingMethod.TOP_SET, WorkoutLogSetRow.position > 1
     )
     return case((is_back_off, LiftMethod.BACK_OFF), else_=WorkoutLogExerciseRow.method)
+
+
+def _to_track(row: Row[*tuple[Any, ...]]) -> Track:
+    return Track(row.exercise_id, LiftMethod(row.method), row.workout_name)
+
+
+def _to_lift(row: Row[*tuple[Any, ...]]) -> Lift:
+    lift = Lift(
+        track=_to_track(row),
+        log_id=row.log_id,
+        done_on=row.done_on,
+        set_count=row.set_count,
+        reps=row.reps,
+        longest=LoggedSet(row.longest_reps, row.longest_kg),
+    )
+    if not row.weighted_sets:
+        return lift
+    return replace(
+        lift,
+        heaviest=LoggedSet(row.heaviest_reps, row.heaviest_kg),
+        strongest=LoggedSet(row.strongest_reps, row.strongest_kg),
+        weighted_sets=row.weighted_sets,
+        # The strength is 30 times too large.
+        intensity=float(30 * row.total_kg / row.weighted_sets / row.strength),
+    )
+
+
+def _lifts(owner_id: UUID, since: date) -> Select[*tuple[Any, ...]]:
+    method = lift_method().label("method")
+    weight, reps = WorkoutLogSetRow.weight_kg, WorkoutLogSetRow.reps
+    # `estimated_strength` 30 times, without any division: two equal sets stay equal.
+    strength = weight * case((reps == 1, 30), else_=30 + reps)
+
+    def first(column: SQLColumnExpression[Any], *order: ColumnElement[Any]) -> ColumnElement[Any]:
+        best_first: ColumnElement[Any] = func.array_agg(aggregate_order_by(column, *order))
+        return best_first[1]
+
+    by_weight = weight.desc().nulls_last(), reps.desc()
+    by_strength = strength.desc().nulls_last(), weight.desc()
+    by_reps = reps.desc(), weight.desc().nulls_last()
+    done = (
+        select(WorkoutLogExerciseRow.exercise_id)
+        .join(WorkoutLogRow, WorkoutLogRow.id == WorkoutLogExerciseRow.log_id)
+        .join(WorkoutLogSetRow, WorkoutLogSetRow.log_exercise_id == WorkoutLogExerciseRow.id)
+        .where(WorkoutLogRow.owner_id == owner_id)
+    )
+    # Everything else is only read from the first day that was asked for.
+    earlier = (
+        done.add_columns(func.max(strength).label("strength"))
+        .where(WorkoutLogRow.done_on < since)
+        .group_by(WorkoutLogExerciseRow.exercise_id)
+        .subquery()
+    )
+    lifts = (
+        done.add_columns(
+            method,
+            WorkoutLogRow.workout_name,
+            WorkoutLogRow.id.label("log_id"),
+            WorkoutLogRow.done_on,
+            WorkoutLogRow.created_at,
+            func.count().label("set_count"),
+            func.sum(reps).label("reps"),
+            first(weight, *by_weight).label("heaviest_kg"),
+            first(reps, *by_weight).label("heaviest_reps"),
+            first(weight, *by_strength).label("strongest_kg"),
+            first(reps, *by_strength).label("strongest_reps"),
+            first(weight, *by_reps).label("longest_kg"),
+            first(reps, *by_reps).label("longest_reps"),
+            func.count(weight).label("weighted_sets"),
+            func.sum(weight).label("total_kg"),
+            func.max(func.max(strength))
+            .over(
+                partition_by=WorkoutLogExerciseRow.exercise_id,
+                order_by=WorkoutLogRow.done_on,
+                range_=(None, 0),
+            )
+            .label("best"),
+        )
+        .where(WorkoutLogRow.done_on >= since)
+        .group_by(WorkoutLogExerciseRow.exercise_id, method, WorkoutLogRow.id)
+        .subquery()
+    )
+    return (
+        # The best up to this day included, with any method: what the owner was worth then.
+        select(lifts, func.greatest(lifts.c.best, earlier.c.strength).label("strength"))
+        .outerjoin(earlier, earlier.c.exercise_id == lifts.c.exercise_id)
+        .order_by(
+            lifts.c.done_on, lifts.c.created_at, lifts.c.log_id, lifts.c.exercise_id, lifts.c.method
+        )
+    )
 
 
 def _bests_before(logs: Sequence[WorkoutLog]) -> Select[*tuple[Any, ...]]:

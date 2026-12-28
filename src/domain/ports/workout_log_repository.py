@@ -3,6 +3,7 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from uuid import UUID
 
+from src.domain.model.chart_data import Lift, Trace
 from src.domain.model.page import Page
 from src.domain.model.workout import TrainingMethod
 from src.domain.model.workout_log import Before, LastTime, WorkoutLog
@@ -56,6 +57,14 @@ class WorkoutLogRepository(ABC):
         With `before`, as if this validated workout had been done on this day: it is left out, and
         so are those of the same day that were saved after it.
         """
+
+    @abstractmethod
+    async def traces(self, owner_id: UUID) -> list[Trace]:
+        """Everything a member ever did, in no particular order."""
+
+    @abstractmethod
+    async def lifts(self, owner_id: UUID, since: date) -> list[Lift]:
+        """What a member did from this day, in the order they did it."""
 
     @abstractmethod
     async def add(self, log: WorkoutLog) -> None: ...

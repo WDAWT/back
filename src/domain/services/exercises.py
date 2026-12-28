@@ -107,6 +107,10 @@ class ExerciseService:
             )
             await work.exercises.update(kept)
             await work.exercises.replace(merged.id, by=kept.id)
+            for chart in await work.charts.lock_all(user.id):
+                settings = chart.settings.merging(merged.id, into=kept.id)
+                if settings != chart.settings:
+                    await work.charts.update(replace(chart, settings=settings))
             await work.exercises.delete(merged.id)
             await work.commit()
         return kept

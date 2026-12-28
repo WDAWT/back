@@ -2,6 +2,7 @@
 
 import asyncio
 import random
+from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from typing import Any
@@ -638,3 +639,14 @@ async def test_the_database_compares_like_the_rules_do(
                     asked, until, before=before
                 ) == await expected.workout_logs.last_times(asked, until, before=before)
         assert await found.exercises.summaries(me) == await expected.exercises.summaries(me)
+
+        assert {each.track: each for each in await found.workout_logs.traces(me)} == {
+            each.track: each for each in await expected.workout_logs.traces(me)
+        }
+        for since in (date(2026, 1, 1), date(2026, 2, 1), date(2027, 1, 1)):
+            lifts = await found.workout_logs.lifts(me, since)
+            others = await expected.workout_logs.lifts(me, since)
+            assert [replace(x, intensity=0) for x in lifts] == [
+                replace(x, intensity=0) for x in others
+            ]
+            assert [x.intensity for x in lifts] == pytest.approx([x.intensity for x in others])

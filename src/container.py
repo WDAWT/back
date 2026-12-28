@@ -13,6 +13,7 @@ from src.config import Settings
 from src.domain.ports.clock import Clock
 from src.domain.ports.image_storage import ImageStorage
 from src.domain.services.auth import AuthService
+from src.domain.services.charts import ChartService
 from src.domain.services.diet_days import DietDayService
 from src.domain.services.email_links import EmailLinkService
 from src.domain.services.exercises import ExerciseService
@@ -48,6 +49,7 @@ class Container:
     exercises: ExerciseService
     workouts: WorkoutService
     workout_logs: WorkoutLogService
+    charts: ChartService
     diet_days: DietDayService
     feedback: FeedbackService
     health_entries: HealthEntryService
@@ -98,6 +100,7 @@ def build_container(settings: Settings) -> Container:
         exercises=ExerciseService(database.unit_of_work, clock),
         workouts=WorkoutService(database.unit_of_work, clock),
         workout_logs=WorkoutLogService(database.unit_of_work, clock),
+        charts=ChartService(database.unit_of_work, clock),
         diet_days=DietDayService(database.unit_of_work, clock),
         feedback=FeedbackService(unit_of_work=database.unit_of_work, clock=clock),
         health_entries=HealthEntryService(unit_of_work=database.unit_of_work, clock=clock),

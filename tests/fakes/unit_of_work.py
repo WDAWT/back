@@ -4,6 +4,7 @@ from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
+from statistics import fmean
 from typing import Self
 from uuid import UUID
 
@@ -14,6 +15,8 @@ from src.domain.exceptions import (
     NotFoundError,
     UsernameTakenError,
 )
+from src.domain.model.chart import Chart
+from src.domain.model.chart_data import Lift, Trace, Track, estimated_strength
 from src.domain.model.diet_day import DayMeal, DayWorkout, DietDay, in_order
 from src.domain.model.email_link import EmailLink, LinkPurpose
 from src.domain.model.exercise import Exercise, ExerciseSummary, LoggedSet
@@ -45,6 +48,7 @@ from src.domain.model.workout_log import (
     Performance,
     WorkoutLog,
 )
+from src.domain.ports.chart_repository import ChartRepository
 from src.domain.ports.daily_email_repository import DailyEmailRepository
 from src.domain.ports.diet_day_repository import DietDayRepository
 from src.domain.ports.email_link_repository import EmailLinkRepository
@@ -654,6 +658,49 @@ class InMemoryWorkoutLogRepository(WorkoutLogRepository):
                 found[exercise_id, method] = last
         return found
 
+    async def traces(self, owner_id: UUID) -> list[Trace]:
+        logs: dict[Track, list[WorkoutLog]] = defaultdict(list)
+        for log in map(self._read, self._in_time(owner_id)):
+            for exercise_id, method in self._done(log):
+                logs[Track(exercise_id, method, log.workout_name)].append(log)
+        return [
+            Trace(track, done[0].done_on, all(log.workout_id is None for log in done))
+            for track, done in logs.items()
+        ]
+
+    async def lifts(self, owner_id: UUID, since: date) -> list[Lift]:
+        logs = self._in_time(owner_id)
+        # The best of each day, all methods included.
+        strengths = defaultdict[UUID, list[tuple[date, float]]](list)
+        for log in logs:
+            for (exercise_id, _), sets in self._done(log).items():
+                strengths[exercise_id] += [(log.done_on, estimated_strength(s)) for s in sets]
+        lifts = []
+        for log in logs:
+            for (exercise_id, method), sets in sorted(self._done(log).items()):
+                heavy = [each for each in sets if each.weight_kg is not None]
+                best = max(s for day, s in strengths[exercise_id] if day <= log.done_on)
+                lift = Lift(
+                    track=Track(exercise_id, method, log.workout_name),
+                    log_id=log.id,
+                    done_on=log.done_on,
+                    set_count=len(sets),
+                    reps=sum(each.reps for each in sets),
+                    longest=max(sets, key=lambda each: (each.reps, each.weight_kg or 0)),
+                )
+                if heavy:
+                    lift = replace(
+                        lift,
+                        heaviest=max(heavy, key=lambda each: each.rank),
+                        strongest=max(
+                            heavy, key=lambda each: (round(estimated_strength(each), 9), each.rank)
+                        ),
+                        weighted_sets=len(heavy),
+                        intensity=fmean(float(each.weight_kg or 0) for each in heavy) / best,
+                    )
+                lifts.append(lift)
+        return [lift for lift in lifts if lift.done_on >= since]
+
     @staticmethod
     def _done(log: WorkoutLog) -> dict[tuple[UUID, LiftMethod], list[LoggedSet]]:
         done = defaultdict[tuple[UUID, LiftMethod], list[LoggedSet]](list)
@@ -708,6 +755,42 @@ class InMemoryWorkoutLogRepository(WorkoutLogRepository):
             )
             for key, done in sets.items()
         }
+
+
+class InMemoryChartRepository(ChartRepository):
+    """An exercise that is deleted leaves the charts, like in the real one."""
+
+    def __init__(self, charts: dict[UUID, Chart], exercises: Mapping[UUID, Exercise]) -> None:
+        self._charts, self._exercises = charts, exercises
+
+    async def get(self, chart_id: UUID) -> Chart | None:
+        chart = self._charts.get(chart_id)
+        return None if chart is None else self._read(chart)
+
+    async def lock(self, chart_id: UUID) -> Chart:
+        if chart_id not in self._charts:
+            raise NotFoundError("Chart not found")
+        return self._read(self._charts[chart_id])
+
+    async def lock_all(self, owner_id: UUID) -> list[Chart]:
+        return await self.of_owner(owner_id)
+
+    async def of_owner(self, owner_id: UUID) -> list[Chart]:
+        own = (self._read(chart) for chart in self._charts.values() if chart.owner_id == owner_id)
+        return sorted(own, key=lambda chart: chart.position)
+
+    async def add(self, chart: Chart) -> None:
+        self._charts[chart.id] = chart
+
+    async def update(self, chart: Chart) -> None:
+        self._charts[chart.id] = chart
+
+    async def delete(self, chart_id: UUID) -> None:
+        self._charts.pop(chart_id, None)
+
+    def _read(self, chart: Chart) -> Chart:
+        left = tuple(each for each in chart.settings.exercise_ids if each in self._exercises)
+        return replace(chart, settings=replace(chart.settings, exercise_ids=left))
 
 
 class InMemoryHealthEntryRepository(HealthEntryRepository):
@@ -954,6 +1037,7 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_exercises: dict[UUID, Exercise] = {}
         self.saved_workouts: dict[UUID, Workout] = {}
         self.saved_workout_logs: dict[UUID, WorkoutLog] = {}
+        self.saved_charts: dict[UUID, Chart] = {}
         self.saved_diet_days: dict[UUID, DietDay] = {}
         self.saved_links: dict[str, EmailLink] = {}
         self.saved_revoked_links: set[str] = set()
@@ -1001,6 +1085,8 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.workout_logs = InMemoryWorkoutLogRepository(
             self._workout_logs, self._exercises, self._workouts
         )
+        self._charts = dict(self.saved_charts)
+        self.charts = InMemoryChartRepository(self._charts, self._exercises)
         self.diet_days = InMemoryDietDayRepository(self._diet_days, meals, workouts)
         self._links, self._revoked = dict(self.saved_links), set(self.saved_revoked_links)
         self.email_links = InMemoryEmailLinkRepository(self._links, self._revoked)
@@ -1023,7 +1109,7 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_foods = self._foods
         self.saved_meals, self.saved_diet_days = self._meals, self._diet_days
         self.saved_exercises, self.saved_workouts = self._exercises, self._workouts
-        self.saved_workout_logs = self._workout_logs
+        self.saved_workout_logs, self.saved_charts = self._workout_logs, self._charts
         self.saved_links, self.saved_revoked_links = self._links, self._revoked
         self.saved_daily_emails = self._daily_emails
         self.saved_health_entries = self._health_entries

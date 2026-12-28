@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from typing import Self
 
+from src.domain.ports.chart_repository import ChartRepository
 from src.domain.ports.daily_email_repository import DailyEmailRepository
 from src.domain.ports.diet_day_repository import DietDayRepository
 from src.domain.ports.email_link_repository import EmailLinkRepository
@@ -41,6 +42,7 @@ class UnitOfWork(ABC):
     exercises: ExerciseRepository
     workouts: WorkoutRepository
     workout_logs: WorkoutLogRepository
+    charts: ChartRepository
     diet_days: DietDayRepository
     email_links: EmailLinkRepository
     daily_emails: DailyEmailRepository
