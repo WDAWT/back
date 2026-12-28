@@ -1,5 +1,6 @@
 """A database in memory, with the same promises as the real one."""
 
+from collections import defaultdict
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
@@ -34,9 +35,14 @@ from src.domain.model.restock_calendar import RestockCalendar
 from src.domain.model.supplement import Supplement
 from src.domain.model.token import RefreshToken
 from src.domain.model.user import Profile, User
-from src.domain.model.workout import PlannedExercise, Workout
+from src.domain.model.workout import PlannedExercise, TrainingMethod, Workout
 from src.domain.model.workout_log import (
+    Before,
+    Best,
+    LastTime,
+    LiftMethod,
     LoggedExercise,
+    Performance,
     WorkoutLog,
 )
 from src.domain.ports.daily_email_repository import DailyEmailRepository
@@ -54,6 +60,7 @@ from src.domain.ports.restock_repository import RestockRepository
 from src.domain.ports.supplement_repository import SupplementRepository
 from src.domain.ports.unit_of_work import UnitOfWork
 from src.domain.ports.user_repository import UserRepository
+from src.domain.ports.workout_log_repository import WorkoutLogRepository
 from src.domain.ports.workout_repository import WorkoutRepository
 
 
@@ -568,6 +575,141 @@ class InMemoryWorkoutRepository(WorkoutRepository):
         self._workouts.pop(workout_id, None)
 
 
+class InMemoryWorkoutLogRepository(WorkoutLogRepository):
+    """Reads the exercises as they are now, like the real one."""
+
+    def __init__(
+        self,
+        logs: dict[UUID, WorkoutLog],
+        exercises: dict[UUID, Exercise],
+        workouts: dict[UUID, Workout],
+    ) -> None:
+        self._logs = logs
+        self._exercises = exercises
+        self._workouts = workouts
+
+    async def get(self, log_id: UUID) -> WorkoutLog | None:
+        return self._read(self._logs[log_id]) if log_id in self._logs else None
+
+    async def lock(self, log_id: UUID) -> WorkoutLog:
+        if log_id not in self._logs:
+            raise NotFoundError("Validated workout not found")
+        return self._read(self._logs[log_id])
+
+    async def page(
+        self,
+        owner_id: UUID,
+        limit: int,
+        offset: int,
+        *,
+        workout_id: UUID | None = None,
+        workout_name: str | None = None,
+    ) -> Page[WorkoutLog]:
+        wanted = [
+            self._read(log)
+            for log in reversed(self._in_time(owner_id))
+            if workout_id in (None, self._read(log).workout_id)
+            and workout_name in (None, log.workout_name)
+        ]
+        return Page(wanted[offset : offset + limit], len(wanted))
+
+    async def workout_names(self, owner_id: UUID) -> list[str]:
+        return sorted({log.workout_name for log in self._in_time(owner_id)}, key=str.lower)
+
+    async def before(self, logs: Sequence[WorkoutLog]) -> dict[UUID, Before]:
+        found = {}
+        for log in logs:
+            everything = self._in_time(log.owner_id)
+            earlier = everything[: [each.id for each in everything].index(log.id)]
+            keys = {(exercise.exercise_id, method) for method, exercise in log.exercises}
+            last_times = {key: self._last_time(earlier, *key) for key in keys}
+            found[log.id] = Before(
+                bests=self._bests(earlier),
+                last_times={key: last for key, last in last_times.items() if last is not None},
+            )
+        return found
+
+    async def last_times(
+        self,
+        exercises: Collection[tuple[UUID, TrainingMethod]],
+        until: date,
+        *,
+        before: WorkoutLog | None = None,
+    ) -> dict[tuple[UUID, TrainingMethod], LastTime]:
+        found = {}
+        for exercise_id, method in exercises:
+            owner_id = self._exercises[exercise_id].owner_id
+            earlier = [log for log in self._in_time(owner_id) if log.done_on <= until]
+            if before is not None:
+                place = until, before.created_at, before.id
+                earlier = [
+                    each
+                    for each in earlier
+                    if (each.done_on, each.created_at, each.id) < place and each.id != before.id
+                ]
+            last = self._last_time(earlier, exercise_id, method) or self._last_time(
+                earlier, exercise_id
+            )
+            if last is not None:
+                found[exercise_id, method] = last
+        return found
+
+    @staticmethod
+    def _done(log: WorkoutLog) -> dict[tuple[UUID, LiftMethod], list[LoggedSet]]:
+        done = defaultdict[tuple[UUID, LiftMethod], list[LoggedSet]](list)
+        for method, exercise in log.exercises:
+            for position, each in enumerate(exercise.sets, start=1):
+                done[exercise.exercise_id, LiftMethod.of(method, position)].append(each)
+        return done
+
+    async def add(self, log: WorkoutLog) -> None:
+        self._logs[log.id] = log
+
+    async def update(self, log: WorkoutLog) -> None:
+        self._logs[log.id] = log
+
+    async def delete(self, log_id: UUID) -> None:
+        self._logs.pop(log_id, None)
+
+    def _in_time(self, owner_id: UUID) -> list[WorkoutLog]:
+        own = [log for log in self._logs.values() if log.owner_id == owner_id]
+        return sorted(own, key=lambda log: (log.done_on, log.created_at, log.id))
+
+    def _read(self, log: WorkoutLog) -> WorkoutLog:
+        workout_id = log.workout_id if log.workout_id in self._workouts else None
+        return replace(log, workout_id=workout_id).naming(self._exercises)
+
+    @staticmethod
+    def _last_time(
+        logs: Sequence[WorkoutLog], exercise_id: UUID, method: TrainingMethod | None = None
+    ) -> LastTime | None:
+        for log in reversed(logs):
+            done = [
+                Performance(log.done_on, each, exercise.sets)
+                for each, exercise in log.exercises
+                if exercise.exercise_id == exercise_id and method in (None, each)
+            ]
+            if done:
+                # With any method, only one: the same as the real one if there are several.
+                first = min(each.method for each in done)
+                return LastTime(tuple(each for each in done if each.method == first))
+        return None
+
+    @staticmethod
+    def _bests(logs: Sequence[WorkoutLog]) -> dict[tuple[UUID, LiftMethod], Best]:
+        sets = defaultdict[tuple[UUID, LiftMethod], list[LoggedSet]](list)
+        for log in logs:
+            for key, done in InMemoryWorkoutLogRepository._done(log).items():
+                sets[key] += done
+        return {
+            key: Best(
+                max((e.weight_kg for e in done if e.weight_kg is not None), default=None),
+                max((e.reps for e in done if e.weight_kg is None), default=None),
+            )
+            for key, done in sets.items()
+        }
+
+
 class InMemoryHealthEntryRepository(HealthEntryRepository):
     def __init__(self, entries: dict[UUID, HealthEntry]) -> None:
         self._entries = entries
@@ -856,6 +998,9 @@ class InMemoryUnitOfWork(UnitOfWork):
         )
         workouts = InMemoryWorkoutRepository(self._workouts, self._exercises)
         self.workouts = workouts
+        self.workout_logs = InMemoryWorkoutLogRepository(
+            self._workout_logs, self._exercises, self._workouts
+        )
         self.diet_days = InMemoryDietDayRepository(self._diet_days, meals, workouts)
         self._links, self._revoked = dict(self.saved_links), set(self.saved_revoked_links)
         self.email_links = InMemoryEmailLinkRepository(self._links, self._revoked)

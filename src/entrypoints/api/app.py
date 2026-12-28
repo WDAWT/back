@@ -22,6 +22,7 @@ from src.entrypoints.api.routers import (
     restocks,
     supplements,
     users,
+    workout_logs,
     workouts,
 )
 from src.entrypoints.scheduler.jobs import create_scheduler
@@ -44,7 +45,7 @@ def create_app(container: Container) -> FastAPI:
         title="WDAWT",
         description=(
             "What Drugs Are We Taking: share and track the food supplements you take, the meals you"
-            " take them with, your workouts, and how you feel."
+            " take them with, your workouts and what you did, and how you feel."
         ),
         version=settings.app_version,
         lifespan=lifespan,
@@ -71,6 +72,7 @@ def create_app(container: Container) -> FastAPI:
     api.include_router(meals.router)
     api.include_router(exercises.router)
     api.include_router(workouts.router)
+    api.include_router(workout_logs.router)
     api.include_router(diet_days.router)
     api.include_router(feedback.router)
     api.include_router(health_entries.router)

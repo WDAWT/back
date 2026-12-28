@@ -18,6 +18,7 @@ from src.adapters.sqlalchemy.restock_calendar_repository import (
 from src.adapters.sqlalchemy.restock_repository import SqlAlchemyRestockRepository
 from src.adapters.sqlalchemy.supplement_repository import SqlAlchemySupplementRepository
 from src.adapters.sqlalchemy.user_repository import SqlAlchemyUserRepository
+from src.adapters.sqlalchemy.workout_log_repository import SqlAlchemyWorkoutLogRepository
 from src.adapters.sqlalchemy.workout_repository import SqlAlchemyWorkoutRepository
 from src.domain.ports.unit_of_work import UnitOfWork
 
@@ -38,6 +39,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.meals = SqlAlchemyMealRepository(self._session)
         self.exercises = SqlAlchemyExerciseRepository(self._session)
         self.workouts = SqlAlchemyWorkoutRepository(self._session)
+        self.workout_logs = SqlAlchemyWorkoutLogRepository(self._session)
         self.diet_days = SqlAlchemyDietDayRepository(self._session)
         self.email_links = SqlAlchemyEmailLinkRepository(self._session)
         self.daily_emails = SqlAlchemyDailyEmailRepository(self._session)

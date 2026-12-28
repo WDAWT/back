@@ -15,6 +15,7 @@ from src.domain.ports.restock_calendar_repository import RestockCalendarReposito
 from src.domain.ports.restock_repository import RestockRepository
 from src.domain.ports.supplement_repository import SupplementRepository
 from src.domain.ports.user_repository import UserRepository
+from src.domain.ports.workout_log_repository import WorkoutLogRepository
 from src.domain.ports.workout_repository import WorkoutRepository
 
 
@@ -39,6 +40,7 @@ class UnitOfWork(ABC):
     meals: MealRepository
     exercises: ExerciseRepository
     workouts: WorkoutRepository
+    workout_logs: WorkoutLogRepository
     diet_days: DietDayRepository
     email_links: EmailLinkRepository
     daily_emails: DailyEmailRepository
