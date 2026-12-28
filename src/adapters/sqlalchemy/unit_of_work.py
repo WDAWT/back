@@ -5,6 +5,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from src.adapters.sqlalchemy.daily_email_repository import SqlAlchemyDailyEmailRepository
 from src.adapters.sqlalchemy.diet_day_repository import SqlAlchemyDietDayRepository
 from src.adapters.sqlalchemy.email_link_repository import SqlAlchemyEmailLinkRepository
+from src.adapters.sqlalchemy.exercise_repository import SqlAlchemyExerciseRepository
 from src.adapters.sqlalchemy.feedback_repository import SqlAlchemyFeedbackRepository
 from src.adapters.sqlalchemy.food_repository import SqlAlchemyFoodRepository
 from src.adapters.sqlalchemy.health_entry_repository import SqlAlchemyHealthEntryRepository
@@ -35,6 +36,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.notifications = SqlAlchemyNotificationRepository(self._session)
         self.foods = SqlAlchemyFoodRepository(self._session)
         self.meals = SqlAlchemyMealRepository(self._session)
+        self.exercises = SqlAlchemyExerciseRepository(self._session)
         self.workouts = SqlAlchemyWorkoutRepository(self._session)
         self.diet_days = SqlAlchemyDietDayRepository(self._session)
         self.email_links = SqlAlchemyEmailLinkRepository(self._session)

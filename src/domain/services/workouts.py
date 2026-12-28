@@ -10,6 +10,7 @@ from src.domain.model.user import Role, User
 from src.domain.model.workout import Workout, WorkoutChanges, WorkoutTask
 from src.domain.ports.clock import Clock
 from src.domain.ports.unit_of_work import UnitOfWork
+from src.domain.services.exercises import with_own_exercises
 
 
 class WorkoutService:
@@ -55,6 +56,8 @@ class WorkoutService:
         async with self._unit_of_work() as work:
             # Stops here if the account has been deleted since the request started.
             await work.users.lock(owner.id)
+            tasks = await with_own_exercises(work, owner.id, workout.tasks, now)
+            workout = replace(workout, tasks=tasks)
             await work.workouts.add(workout)
             await work.commit()
         return workout
@@ -68,7 +71,11 @@ class WorkoutService:
             # The owner first, like everything that a day contains.
             await work.users.lock(user.id)
             workout = await work.workouts.lock(workout_id)
-            updated = replace(workout, **changes, updated_at=self._clock.now()).cleaned()
+            now = self._clock.now()
+            updated = replace(workout, **changes, updated_at=now).cleaned()
+            if "tasks" in changes:
+                tasks = await with_own_exercises(work, user.id, updated.tasks, now)
+                updated = replace(updated, tasks=tasks)
             await work.workouts.update(updated)
             await work.commit()
         return updated

@@ -110,6 +110,20 @@ class InvalidTaskError(InvalidInputError):
         super().__init__(f"Task {number}. {reason}")
 
 
+class EmptyWorkoutLogError(InvalidInputError):
+    code = "empty_workout_log"
+
+    def __init__(self) -> None:
+        super().__init__("Nothing was done: a validated workout needs at least one set.")
+
+
+class FutureWorkoutError(InvalidInputError):
+    code = "future_workout"
+
+    def __init__(self) -> None:
+        super().__init__("A workout cannot be validated for a day to come.")
+
+
 class EmptyHealthEntryError(InvalidInputError):
     code = "empty_health_entry"
 
@@ -226,6 +240,20 @@ class HealthEntryExistsError(ConflictError):
 
     def __init__(self) -> None:
         super().__init__("You have already filled in this day or this week.")
+
+
+class ExerciseExistsError(ConflictError):
+    code = "exercise_exists"
+
+    def __init__(self) -> None:
+        super().__init__("You already have an exercise with this name.")
+
+
+class ExerciseInUseError(ConflictError):
+    code = "exercise_in_use"
+
+    def __init__(self) -> None:
+        super().__init__("This exercise is in a workout: remove it from there first.")
 
 
 class DoseUnitInUseError(ConflictError):

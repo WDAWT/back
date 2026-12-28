@@ -545,9 +545,15 @@ async def test_a_workout_that_changes_while_its_day_changes(
         assert answer.json() == day | {"name": "Friday"}
 
     assert not left
-    assert (await changes[0]).is_success
+    changed = await changes[0]
+    assert changed.is_success
     after = (await client.get(path(day))).json()["workout"]["workout"]
-    assert after == (day["workout"]["workout"] | {"tasks": other} if change == "edit" else None)
+    if change == "edit":
+        tasks = changed.json()["tasks"]
+        assert [each["name"] for each in tasks[0]["exercises"]] == ["Dips"]
+        assert after == day["workout"]["workout"] | {"tasks": tasks}
+    else:
+        assert after is None
 
 
 async def test_an_account_deleted_while_the_latest_days_are_read(

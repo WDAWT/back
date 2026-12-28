@@ -15,6 +15,7 @@ from src.domain.ports.image_storage import ImageStorage
 from src.domain.services.auth import AuthService
 from src.domain.services.diet_days import DietDayService
 from src.domain.services.email_links import EmailLinkService
+from src.domain.services.exercises import ExerciseService
 from src.domain.services.feedback import FeedbackService
 from src.domain.services.foods import FoodService
 from src.domain.services.health_entries import HealthEntryService
@@ -43,6 +44,7 @@ class Container:
     restocks: RestockService
     foods: FoodService
     meals: MealService
+    exercises: ExerciseService
     workouts: WorkoutService
     diet_days: DietDayService
     feedback: FeedbackService
@@ -91,6 +93,7 @@ def build_container(settings: Settings) -> Container:
         restocks=RestockService(database.unit_of_work, clock),
         foods=FoodService(database.unit_of_work, clock),
         meals=MealService(database.unit_of_work, clock),
+        exercises=ExerciseService(database.unit_of_work, clock),
         workouts=WorkoutService(database.unit_of_work, clock),
         diet_days=DietDayService(database.unit_of_work, clock),
         feedback=FeedbackService(unit_of_work=database.unit_of_work, clock=clock),

@@ -27,12 +27,14 @@ def path(workout: dict[str, Any]) -> str:
     return f"{WORKOUTS}/{workout['id']}"
 
 
-def a_set(weight: float | None, reps: int, rest: int | None = None) -> dict[str, Any]:
-    return {"weight_kg": weight, "reps": reps, "rest_seconds": rest}
+def a_set(
+    weight: float | None, reps: int, rest: int | None = None, reps_max: int | None = None
+) -> dict[str, Any]:
+    return {"weight_kg": weight, "reps": reps, "reps_max": reps_max, "rest_seconds": rest}
 
 
-def an_exercise(name: str, *sets: dict[str, Any]) -> dict[str, Any]:
-    return {"name": name, "sets": list(sets)}
+def an_exercise(name: str, *sets: dict[str, Any], muscle: str | None = None) -> dict[str, Any]:
+    return {"name": name, "muscle": muscle, "sets": list(sets)}
 
 
 def a_task(
@@ -46,11 +48,30 @@ def a_task(
     }
 
 
+def tasks_of(workout: dict[str, Any]) -> list[dict[str, Any]]:
+    """As they were sent: without the ids of the exercises."""
+    return [
+        task
+        | {
+            "exercises": [
+                {name: value for name, value in exercise.items() if name != "exercise_id"}
+                for exercise in task["exercises"]
+            ]
+        }
+        for task in workout["tasks"]
+    ]
+
+
 CURL, DIPS = an_exercise("Curl", a_set(12.5, 12)), an_exercise("Dips", a_set(None, 10))
 SQUATS = a_task("classic", an_exercise("Squat", *[a_set(80, 10, 120)] * 4))
 # One of each method, as the maintainer approved them.
 EVERY_METHOD = [
-    a_task("top_set", an_exercise("Bench", a_set(60, 5, 180), a_set(50, 8, 120), a_set(50, 8))),
+    a_task(
+        "top_set",
+        an_exercise(
+            "Bench", a_set(60, 5, 180), a_set(50, 8, 120, 12), a_set(50, 8), muscle="chest"
+        ),
+    ),
     SQUATS,
     a_task("bi_set", CURL, DIPS, rounds=3, rest=90),
     a_task("drop_set", an_exercise("Triceps", a_set(25, 10, 0), a_set(20.125, 10), a_set(15, 9))),
@@ -76,8 +97,9 @@ async def test_a_workout_comes_back_as_it_was_sent(
         "owner_id": me["id"],
         "name": "Push",
         "description": "Monday",
-        "tasks": EVERY_METHOD,
+        "tasks": workout["tasks"],
     }
+    assert tasks_of(workout) == EVERY_METHOD
     # Workouts are public.
     assert (await client.get(path(workout))).json() == workout
     assert (await client.get(f"{API}/users/{me['id']}/workouts")).json() == [workout]
@@ -113,7 +135,7 @@ async def test_what_can_be_left_out(client: httpx.AsyncClient, alice: Headers) -
     )
 
     assert workout["description"] is None
-    assert workout["tasks"] == [a_task("classic", an_exercise("Squat", a_set(None, 10)))]
+    assert tasks_of(workout) == [a_task("classic", an_exercise("Squat", a_set(None, 10)))]
 
 
 async def test_the_workouts_of_each_user(
@@ -151,8 +173,8 @@ async def test_editing_only_changes_what_is_sent(
 
     assert renamed.json() == workout | {"name": "Heavy", "description": "Friday"}
     assert same.json() == renamed.json()
-    assert backwards.json() == workout | {"name": "Heavy", "tasks": EVERY_METHOD[::-1]}
-    assert shorter.json() == backwards.json() | {"tasks": [SQUATS]}
+    assert backwards.json() == workout | {"name": "Heavy", "tasks": workout["tasks"][::-1]}
+    assert shorter.json() == backwards.json() | {"tasks": [workout["tasks"][1]]}
     assert (await client.get(path(workout))).json() == shorter.json()
     # Nothing is left of the former tasks.
     assert len(await tasks()) == 1
@@ -168,8 +190,10 @@ async def test_the_longest_workout(client: httpx.AsyncClient, alice: Headers) ->
     workout = await add(client, alice, "workouts", name="Endless", tasks=longest)
     edited = await client.patch(path(workout), json={"tasks": longest[1:]}, headers=alice)
 
-    assert workout["tasks"] == longest
-    assert edited.json() == workout | {"tasks": longest[1:]}
+    # Twenty exercises, and not a thousand.
+    assert tasks_of(workout) == longest
+    assert len({each["exercise_id"] for t in workout["tasks"] for each in t["exercises"]}) == 20
+    assert edited.json() == workout | {"tasks": workout["tasks"][1:]}
     assert (await client.get(path(workout))).json() == edited.json()
 
 
@@ -223,6 +247,11 @@ def one_set(**changes: object) -> dict[str, Any]:
         (one_set(reps=0), "invalid_task"),
         (one_set(reps=40_000), "invalid_task"),
         (one_set(reps=None), "validation_error"),
+        (one_set(reps_max=10), "invalid_task"),
+        (one_set(reps_max=9), "invalid_task"),
+        (one_set(reps_max=40_000), "invalid_task"),
+        (one_set(reps_max=10.5), "validation_error"),
+        (one_exercise(muscle="heart"), "validation_error"),
         (one_set(weight_kg=0), "invalid_task"),
         (one_set(weight_kg=12.3456), "invalid_task"),
         (one_set(weight_kg=1e30), "invalid_task"),
@@ -274,7 +303,7 @@ async def test_a_workout_that_changes_while_it_is_read(
     assert not left
     # As it was when the request started, and not half of each version.
     assert response.json() == ([workout] if read_all else workout)
-    assert (await client.get(path(workout))).json()["tasks"] == [SQUATS]
+    assert tasks_of((await client.get(path(workout))).json()) == [SQUATS]
 
 
 async def test_simultaneous_changes_never_mix(client: httpx.AsyncClient, alice: Headers) -> None:
@@ -293,10 +322,10 @@ async def test_simultaneous_changes_never_mix(client: httpx.AsyncClient, alice: 
             client.get(path(workout)),
         )
         assert [answer.status_code for answer in edited] == [200] * len(versions)
-        assert [answer.json()["tasks"] for answer in edited] == versions
-        assert mine.json()[0]["tasks"] in known
-        assert one.json()["tasks"] in known
-        assert (await client.get(path(workout))).json()["tasks"] in versions
+        assert [tasks_of(answer.json()) for answer in edited] == versions
+        assert tasks_of(mine.json()[0]) in known
+        assert tasks_of(one.json()) in known
+        assert tasks_of((await client.get(path(workout))).json()) in versions
 
 
 @pytest.mark.parametrize("method", ["PATCH", "DELETE"])

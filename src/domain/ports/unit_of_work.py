@@ -4,6 +4,7 @@ from typing import Self
 from src.domain.ports.daily_email_repository import DailyEmailRepository
 from src.domain.ports.diet_day_repository import DietDayRepository
 from src.domain.ports.email_link_repository import EmailLinkRepository
+from src.domain.ports.exercise_repository import ExerciseRepository
 from src.domain.ports.feedback_repository import FeedbackRepository
 from src.domain.ports.food_repository import FoodRepository
 from src.domain.ports.health_entry_repository import HealthEntryRepository
@@ -36,6 +37,7 @@ class UnitOfWork(ABC):
     notifications: NotificationRepository
     foods: FoodRepository
     meals: MealRepository
+    exercises: ExerciseRepository
     workouts: WorkoutRepository
     diet_days: DietDayRepository
     email_links: EmailLinkRepository

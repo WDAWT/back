@@ -6,17 +6,20 @@ from decimal import Decimal
 from uuid import UUID, uuid4
 
 import pytest
-from sqlalchemy import func, select, true
+from sqlalchemy import delete, func, select, text, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.adapters.sqlalchemy.models import (
     Base,
+    ChartExerciseRow,
+    ChartRow,
     DailyEmailsRow,
     DietDayMealRow,
     DietDayRow,
     DoseRow,
     EmailLinkRow,
+    ExerciseRow,
     FeedbackPostRow,
     FeedbackVoteRow,
     FoodRow,
@@ -31,6 +34,9 @@ from src.adapters.sqlalchemy.models import (
     SupplementRow,
     UserRow,
     WorkoutExerciseRow,
+    WorkoutLogExerciseRow,
+    WorkoutLogRow,
+    WorkoutLogSetRow,
     WorkoutRow,
     WorkoutSetRow,
     WorkoutTaskRow,
@@ -46,7 +52,11 @@ TRAINING_DAY = UUID(int=5)
 BARCODES = UUID(int=6)
 PUSH = UUID(int=9)
 BENCH = UUID(int=10)
-BENCH_PRESS = UUID(int=11)
+PLANNED_BENCH = UUID(int=11)
+BENCH_PRESS = UUID(int=13)
+NEW_YEAR = UUID(int=14)
+DONE_BENCH = UUID(int=15)
+PROGRESS = UUID(int=16)
 
 
 def user(**changes: object) -> UserRow:
@@ -210,14 +220,79 @@ def group(**changes: object) -> WorkoutTaskRow:
     return task(**values | changes)
 
 
-def exercise(**changes: object) -> WorkoutExerciseRow:
-    values: dict[str, object] = {"id": uuid4(), "task_id": BENCH, "position": 2, "name": "Dips"}
+def exercise(**changes: object) -> ExerciseRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "owner_id": ALICE,
+        "name": "Dips",
+        "hidden": False,
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return ExerciseRow(**values | changes)
+
+
+def planned(**changes: object) -> WorkoutExerciseRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "task_id": BENCH,
+        "position": 2,
+        "exercise_id": BENCH_PRESS,
+        "name": "Bench press",
+    }
     return WorkoutExerciseRow(**values | changes)
 
 
 def one_set(**changes: object) -> WorkoutSetRow:
-    values: dict[str, object] = {"exercise_id": BENCH_PRESS, "position": 1, "reps": 10}
+    values: dict[str, object] = {"exercise_id": PLANNED_BENCH, "position": 1, "reps": 10}
     return WorkoutSetRow(**values | changes)
+
+
+def log(**changes: object) -> WorkoutLogRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "owner_id": ALICE,
+        "workout_id": PUSH,
+        "workout_name": "Push",
+        "done_on": date(2027, 1, 1),
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return WorkoutLogRow(**values | changes)
+
+
+def done(**changes: object) -> WorkoutLogExerciseRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "log_id": NEW_YEAR,
+        "exercise_id": BENCH_PRESS,
+        "task_position": 1,
+        "position": 2,
+        "method": "classic",
+    }
+    return WorkoutLogExerciseRow(**values | changes)
+
+
+def one_done(**changes: object) -> WorkoutLogSetRow:
+    values: dict[str, object] = {"log_exercise_id": DONE_BENCH, "position": 1, "reps": 10}
+    return WorkoutLogSetRow(**values | changes)
+
+
+def chart(**changes: object) -> ChartRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "owner_id": ALICE,
+        "position": 2,
+        "settings": {"indicators": ["volume"]},
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return ChartRow(**values | changes)
+
+
+def chart_exercise(**changes: object) -> ChartExerciseRow:
+    values: dict[str, object] = {"chart_id": PROGRESS, "exercise_id": BENCH_PRESS, "position": 1}
+    return ChartExerciseRow(**values | changes)
 
 
 def email_link(**changes: object) -> EmailLinkRow:
@@ -285,7 +360,11 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
             diet_day(id=TRAINING_DAY, name="Training day"),
             workout(id=PUSH, name="Push"),
             task(id=BENCH, position=1),
-            exercise(id=BENCH_PRESS, position=1, name="Bench press"),
+            exercise(id=BENCH_PRESS, name="Bench press"),
+            planned(id=PLANNED_BENCH, position=1),
+            log(id=NEW_YEAR),
+            done(id=DONE_BENCH, position=1),
+            chart(id=PROGRESS, position=1),
             post(id=BARCODES, title="Scan barcodes", author_id=None),
         ):
             session.add(row)
@@ -339,8 +418,27 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         *(group(method=method) for method in ("bi_set", "superset", "circuit")),
         group(rounds=1, rest_seconds=0),
         group(rounds=50, rest_seconds=3600),
-        exercise(),
+        planned(),
         one_set(),
+        exercise(muscle="chest", hidden=True),
+        exercise(muscle="other"),
+        one_set(reps=8, reps_max=12),
+        one_set(reps=999, reps_max=1000),
+        log(workout_id=None, done_on=date(2000, 1, 1)),
+        # Twice on the same day.
+        log(),
+        done(),
+        *(
+            done(method=method)
+            for method in ("top_set", "drop_set", "bi_set", "superset", "circuit")
+        ),
+        one_done(),
+        one_done(position=2, reps=1, weight_kg=Decimal("0.001")),
+        one_done(position=2, reps=1000, weight_kg=Decimal("22.5")),
+        chart(name="Strength", settings={}),
+        # Two charts can have the same position while their owner moves them.
+        chart(position=1),
+        chart_exercise(),
         one_set(position=2, reps=1, weight_kg=Decimal("0.001"), rest_seconds=0),
         one_set(position=2, reps=1000, weight_kg=Decimal("22.5"), rest_seconds=3600),
         diet_day(kind="diet"),
@@ -462,15 +560,43 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         ),
         *((group(rounds=rounds), "ck_workout_tasks_rounds") for rounds in (0, 51)),
         *((group(rest_seconds=rest), "ck_workout_tasks_rest_seconds") for rest in (-1, 3601)),
-        (exercise(task_id=uuid4()), "fk_workout_exercises_task_id_workout_tasks"),
-        (exercise(position=0), "ck_workout_exercises_position_positive"),
-        (exercise(position=1), "uq_workout_exercises_task_id_position"),
-        (exercise(name=""), "ck_workout_exercises_name_not_empty"),
+        (planned(task_id=uuid4()), "fk_workout_exercises_task_id_workout_tasks"),
+        (planned(position=0), "ck_workout_exercises_position_positive"),
+        (planned(position=1), "uq_workout_exercises_task_id_position"),
+        (planned(name=""), "ck_workout_exercises_name_not_empty"),
         (one_set(exercise_id=uuid4()), "fk_workout_sets_exercise_id_workout_exercises"),
         (one_set(position=0), "ck_workout_sets_position_positive"),
         (one_set(weight_kg=0), "ck_workout_sets_weight_positive"),
         *((one_set(reps=reps), "ck_workout_sets_reps") for reps in (0, 1001)),
         *((one_set(rest_seconds=rest), "ck_workout_sets_rest_seconds") for rest in (-1, 3601)),
+        *((one_set(reps_max=reps), "ck_workout_sets_reps_max") for reps in (9, 10, 1001)),
+        (exercise(owner_id=uuid4()), "fk_exercises_owner_id_users"),
+        (exercise(name=""), "ck_exercises_name_not_empty"),
+        (exercise(name="BENCH press"), "uq_exercises_owner_id_name"),
+        (exercise(muscle="heart"), "ck_exercises_muscle"),
+        (log(owner_id=uuid4()), "fk_workout_logs_owner_id_users"),
+        (log(workout_id=uuid4()), "fk_workout_logs_workout_id_workouts"),
+        (log(workout_name=""), "ck_workout_logs_workout_name_not_empty"),
+        (done(log_id=uuid4()), "fk_workout_log_exercises_log_id_workout_logs"),
+        (done(position=1), "uq_workout_log_exercises_log_id_task_position_position"),
+        *(
+            (done(**{field: 0}), "ck_workout_log_exercises_positions_positive")
+            for field in ("task_position", "position")
+        ),
+        (done(method="back_off"), "ck_workout_log_exercises_method"),
+        (
+            one_done(log_exercise_id=uuid4()),
+            "fk_workout_log_sets_log_exercise_id_workout_log_exercises",
+        ),
+        (one_done(position=0), "ck_workout_log_sets_position_positive"),
+        (one_done(weight_kg=0), "ck_workout_log_sets_weight_positive"),
+        *((one_done(reps=reps), "ck_workout_log_sets_reps") for reps in (0, 1001)),
+        (chart(owner_id=uuid4()), "fk_charts_owner_id_users"),
+        (chart(position=0), "ck_charts_position_positive"),
+        (chart(name=""), "ck_charts_name_not_empty"),
+        (chart_exercise(chart_id=uuid4()), "fk_chart_exercises_chart_id_charts"),
+        (chart_exercise(exercise_id=uuid4()), "fk_chart_exercises_exercise_id_exercises"),
+        (chart_exercise(position=0), "ck_chart_exercises_position_positive"),
         (diet_day(kind="rest"), "ck_diet_days_kind"),
         (
             diet_day(kind="training", workout_id=uuid4(), workout_time=time(18)),
@@ -559,6 +685,40 @@ async def test_the_previous_version_still_creates_days(session: AsyncSession) ->
     assert (created.kind, created.workout_id, created.workout_time) == ("diet", None, None)
 
 
+async def test_two_members_can_have_the_same_exercise(session: AsyncSession) -> None:
+    session.add(user(id=UUID(int=8)))
+    await session.flush()
+    session.add(exercise(owner_id=UUID(int=8), name="Bench press"))
+    await session.flush()
+
+
+@pytest.mark.parametrize("unused", [WorkoutRow, WorkoutLogRow])
+async def test_an_exercise_that_is_still_used_cannot_be_deleted(
+    session: AsyncSession, unused: type[Base]
+) -> None:
+    """Whether it is planned or it was done: the history would be lost."""
+    await session.execute(delete(unused))
+    # At the end of the transaction, because an account is deleted with its exercises.
+    await session.execute(delete(ExerciseRow))
+
+    with pytest.raises(IntegrityError, match=r"fk_workout_(log_)?exercises_exercise_id_exercises"):
+        await session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
+
+
+async def test_a_validated_workout_outlives_its_workout(session: AsyncSession) -> None:
+    session.add(one_done())
+    await session.flush()
+    session.expunge_all()
+
+    await session.delete(await session.get_one(WorkoutRow, PUSH))
+    await session.flush()
+
+    kept = await session.get_one(WorkoutLogRow, NEW_YEAR)
+    assert (kept.workout_id, kept.workout_name) == (None, "Push")
+    [bench] = kept.exercises
+    assert (bench.exercise.name, len(bench.sets)) == ("Bench press", 1)
+
+
 async def test_a_day_outlives_its_workout(session: AsyncSession) -> None:
     day = UUID(int=12)
     session.add(
@@ -594,7 +754,7 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
             if name not in outlive_accounts
         }
 
-    async def delete(row_type: type[Base], row_id: UUID) -> None:
+    async def remove(row_type: type[Base], row_id: UUID) -> None:
         await session.delete(await session.get_one(row_type, row_id))
         await session.flush()
 
@@ -603,6 +763,7 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
             *(token(), restock(), notification(supplement_id=MAGNESIUM), notification()),
             *(meal_food(), meal_supplement(), diet_day_meal(), diet_day_meal(meal_time=time(20))),
             *(email_link(), vote(), health_entry(), one_set(), restock_calendar()),
+            *(one_done(), chart_exercise()),
         ]
     )
     await session.flush()
@@ -610,7 +771,7 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
     everything = await count()
     assert set(everything.values()) == {1, 2}
 
-    await delete(SupplementRow, MAGNESIUM)
+    await remove(SupplementRow, MAGNESIUM)
     without_magnesium = everything | {
         "supplements": 0,
         "doses": 0,
@@ -620,23 +781,32 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
     }
     assert await count() == without_magnesium
 
-    await delete(FoodRow, SKYR)
+    await remove(FoodRow, SKYR)
     without_skyr = without_magnesium | {"foods": 0, "meal_foods": 0}
     assert await count() == without_skyr
 
-    await delete(MealRow, BREAKFAST)
+    await remove(MealRow, BREAKFAST)
     without_breakfast = without_skyr | {"meals": 0, "diet_day_meals": 0}
     assert await count() == without_breakfast
 
-    await delete(WorkoutTaskRow, BENCH)
+    await remove(WorkoutTaskRow, BENCH)
     of_the_task = "workout_tasks", "workout_exercises", "workout_sets"
     without_bench = without_breakfast | dict.fromkeys(of_the_task, 0)
     assert await count() == without_bench
 
-    await delete(WorkoutRow, PUSH)
+    await remove(WorkoutRow, PUSH)
     assert await count() == without_bench | {"workouts": 0}
 
-    await delete(UserRow, ALICE)
+    await remove(WorkoutLogRow, NEW_YEAR)
+    of_the_log = "workout_logs", "workout_log_exercises", "workout_log_sets"
+    without_logs = without_bench | dict.fromkeys(("workouts", *of_the_log), 0)
+    assert await count() == without_logs
+
+    # Nothing uses it any more. The chart stays, with one exercise less.
+    await remove(ExerciseRow, BENCH_PRESS)
+    assert await count() == without_logs | {"exercises": 0, "chart_exercises": 0}
+
+    await remove(UserRow, ALICE)
     assert set((await count()).values()) == {0}
     assert await session.scalar(select(func.count()).select_from(FoodRow)) == 3323
 
@@ -667,16 +837,20 @@ async def test_a_post_outlives_its_author_but_not_its_votes(session: AsyncSessio
 
 async def test_deleting_an_account_deletes_all_that_it_owns(session: AsyncSession) -> None:
     session.add_all([meal_food(), meal_supplement(), diet_day_meal(), one_set()])
+    session.add_all([one_done(), chart_exercise()])
     session.add(diet_day(kind="training", workout_id=PUSH, workout_time=time(18)))
     await session.flush()
     session.expunge_all()
 
     await session.delete(await session.get_one(UserRow, ALICE))
     await session.flush()
+    # The exercises went with what uses them.
+    await session.execute(text("SET CONSTRAINTS ALL IMMEDIATE"))
 
     for row_type in (
         *(MealRow, MealFoodRow, MealSupplementRow, DietDayRow, DietDayMealRow, SupplementRow),
-        *(WorkoutRow, WorkoutTaskRow, WorkoutExerciseRow, WorkoutSetRow),
+        *(WorkoutRow, WorkoutTaskRow, WorkoutExerciseRow, WorkoutSetRow, ExerciseRow),
+        *(WorkoutLogRow, WorkoutLogExerciseRow, WorkoutLogSetRow, ChartRow, ChartExerciseRow),
     ):
         assert await session.scalar(select(func.count()).select_from(row_type)) == 0, row_type
     left = await session.scalars(select(FoodRow.owner_id).distinct())
