@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime
 from decimal import Decimal
-from typing import TypedDict
+from typing import NotRequired, TypedDict
 from uuid import UUID
 
 from src.domain.exceptions import EmptyMealError, InvalidInputError
@@ -22,6 +22,7 @@ class FoodAmount(TypedDict):
 
     food_id: UUID
     quantity: Decimal
+    pieces: NotRequired[Decimal | None]
 
 
 class SupplementAmount(TypedDict):
@@ -44,8 +45,10 @@ class MealChanges(TypedDict, total=False):
 @dataclass(frozen=True)
 class MealFood:
     food: Food
-    # In the unit of the food.
+    # In the unit of the food, even when it was counted: this is what brings something.
     quantity: Decimal
+    # How many of them make this quantity, such as 3 eggs. None when it was weighed.
+    pieces: Decimal | None = None
 
     @property
     def nutrition(self) -> Nutrition:
@@ -130,3 +133,7 @@ def check_items(foods: Sequence[FoodAmount], supplements: Sequence[SupplementAmo
         raise InvalidInputError("The same supplement is there twice: add up its quantities.")
     for each in (*foods, *supplements):
         check_quantity(each["quantity"])
+    for food in foods:
+        pieces = food.get("pieces")
+        if pieces is not None:
+            check_quantity(pieces, "number of pieces")

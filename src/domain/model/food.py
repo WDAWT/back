@@ -14,6 +14,7 @@ from typing import TypedDict
 from uuid import UUID
 
 from src.domain.model.nutrition import HUNDRED, Nutrition
+from src.domain.model.quantity import check_quantity
 from src.domain.model.text import clean_name
 
 
@@ -25,11 +26,12 @@ class FoodUnit(StrEnum):
 
 
 class FoodChanges(TypedDict, total=False):
-    """What the owner edits. A missing field stays as it is."""
+    """What the owner edits. A missing field stays as it is, and `None` clears it."""
 
     name: str
     unit: FoodUnit
     nutrition: Nutrition
+    piece_weight: Decimal | None
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,9 @@ class Food:
     ciqual_code: str | None = None
     # Only in the catalogue: what users type is never translated.
     name_en: str | None = None
+    # Of one egg or one banana, in the unit of the food. Only what a meal suggests: it keeps its own
+    # quantities. None when nobody counts it, or when nobody said it.
+    piece_weight: Decimal | None = None
 
     @property
     def search_text(self) -> str:
@@ -53,6 +58,8 @@ class Food:
     def cleaned(self) -> Food:
         """Ready to be saved: tidies the name and checks the rules."""
         self.nutrition.check(for_100=True)
+        if self.piece_weight is not None:
+            check_quantity(self.piece_weight, "weight of a piece")
         return replace(self, name=clean_name(self.name))
 
     def edited(self, changes: FoodChanges) -> Food:

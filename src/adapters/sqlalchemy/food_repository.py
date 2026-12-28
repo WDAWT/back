@@ -63,6 +63,7 @@ class SqlAlchemyFoodRepository(SqlAlchemyRepository[Food, FoodRow], FoodReposito
             protein=entity.nutrition.protein,
             fat=entity.nutrition.fat,
             fiber=entity.nutrition.fiber,
+            piece_weight=entity.piece_weight,
             created_at=entity.created_at,
             updated_at=entity.updated_at,
         )
@@ -86,6 +87,7 @@ def to_food(row: FoodRow) -> Food:
             fat=row.fat,
             fiber=row.fiber,
         ),
+        piece_weight=row.piece_weight,
         created_at=row.created_at,
         updated_at=row.updated_at,
     )

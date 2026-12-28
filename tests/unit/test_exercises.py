@@ -12,16 +12,16 @@ from src.domain.exceptions import (
     InvalidInputError,
     NotFoundError,
 )
-from src.domain.model.exercise import Exercise, Muscle
+from src.domain.model.exercise import Exercise, Muscle, same_exercise
 from src.domain.model.user import User
 from src.domain.model.workout import TrainingMethod, Workout, WorkoutTask
 from src.domain.services.exercises import ExerciseService
 from src.domain.services.workouts import WorkoutService
 from tests.fakes.clock import FakeClock
 from tests.fakes.unit_of_work import InMemoryUnitOfWork
-from tests.unit.helpers import ADMIN, ALICE, BOB, a_log, a_task, done, sets
+from tests.unit.helpers import ADMIN, ALICE, BOB, CREATED, a_log, a_task, done, sets
 
-CHEST, BACK = Muscle.CHEST, Muscle.BACK
+CHEST, BACK, TRICEPS = Muscle.CHEST, Muscle.BACK, Muscle.TRICEPS
 
 
 @pytest.fixture
@@ -177,9 +177,103 @@ async def test_adding_an_exercise_that_left_the_list(
     # The same one, so its history comes back too.
     assert back == replace(dips, name="DIPS", updated_at=clock.now())
     assert saved(work) == {"DIPS": back}
-    # Its owner can also change their mind about its muscle.
+    # Saying the same muscle changes nothing.
     await exercises.delete(ALICE, dips.id)
-    assert (await exercises.create(ALICE, name="Dips", muscle=BACK)).muscle == BACK
+    assert (await exercises.create(ALICE, name="Dips", muscle=CHEST)).id == dips.id
+    assert len(work.saved_exercises) == 1
+
+
+async def removed(
+    exercises: ExerciseService,
+    work: InMemoryUnitOfWork,
+    clock: FakeClock,
+    name: str,
+    muscle: Muscle | None,
+) -> Exercise:
+    """One that was done, then deleted. The next one is deleted later."""
+    exercise = await exercises.create(ALICE, name=name, muscle=muscle)
+    do(work, exercise)
+    clock.advance(timedelta(minutes=1))
+    await exercises.delete(ALICE, exercise.id)
+    return work.saved_exercises[exercise.id]
+
+
+async def test_another_muscle_makes_another_exercise(
+    workouts: WorkoutService,
+    exercises: ExerciseService,
+    work: InMemoryUnitOfWork,
+    clock: FakeClock,
+) -> None:
+    """What was done stays with the exercise that was deleted, and with its muscle."""
+    former = await removed(exercises, work, clock, "Dips", CHEST)
+    logs = dict(work.saved_workout_logs)
+
+    new = await exercises.create(ALICE, name="dips", muscle=TRICEPS)
+
+    assert (new.id != former.id, new.muscle, new.hidden) == (True, TRICEPS, False)
+    assert work.saved_exercises == {former.id: former, new.id: new}
+    assert work.saved_workout_logs == logs
+    assert [each.exercise for each in await exercises.of_user(ALICE)] == [new]
+
+    # From now on, this name is the one in the list, whatever the muscle.
+    with pytest.raises(ExerciseExistsError):
+        await exercises.create(ALICE, name="Dips", muscle=CHEST)
+    push = await workouts.create(ALICE, name="Push", tasks=(of("Dips", CHEST),))
+    assert shown(push) == [("dips", TRICEPS)]
+    assert work.saved_exercises == {former.id: former, new.id: new}
+
+
+async def test_a_workout_can_also_name_another_exercise(
+    workouts: WorkoutService,
+    exercises: ExerciseService,
+    work: InMemoryUnitOfWork,
+    clock: FakeClock,
+) -> None:
+    former = await removed(exercises, work, clock, "Dips", CHEST)
+
+    # The first one does not say its muscle: the second one speaks for both.
+    push = await workouts.create(ALICE, name="Push", tasks=(of("Dips"), of("DIPS", TRICEPS)))
+
+    [first, second] = [each for task in push.tasks for each in task.exercises]
+    assert (first.exercise_id, first.muscle) == (second.exercise_id, TRICEPS)
+    assert first.exercise_id != former.id
+    assert work.saved_exercises[former.id] == former
+    assert len(work.saved_exercises) == 2
+
+
+async def test_which_one_comes_back(
+    exercises: ExerciseService, work: InMemoryUnitOfWork, clock: FakeClock
+) -> None:
+    """Several can have left the list with the same name."""
+    unknown = await removed(exercises, work, clock, "Dips", None)
+    # The owner says at last what the former one worked.
+    chest = await exercises.create(ALICE, name="Dips", muscle=CHEST)
+    assert chest.id == unknown.id
+    await exercises.delete(ALICE, chest.id)
+    triceps = await removed(exercises, work, clock, "Dips", TRICEPS)
+
+    for muscle, expected in ((CHEST, chest), (TRICEPS, triceps), (None, triceps)):
+        back = await exercises.create(ALICE, name="Dips", muscle=muscle)
+        assert (back.id, back.muscle) == (expected.id, expected.muscle)
+        clock.advance(timedelta(minutes=1))
+        await exercises.delete(ALICE, back.id)
+    assert len(work.saved_exercises) == 2
+
+
+def test_the_one_that_a_name_means() -> None:
+    chest, back, unknown = [
+        Exercise(uuid4(), ALICE.id, "Dips", CREATED, CREATED, muscle, hidden=True)
+        for muscle in (CHEST, BACK, None)
+    ]
+    listed = replace(back, hidden=False)
+
+    assert same_exercise([], CHEST) is None
+    assert same_exercise([], None) is None
+    assert same_exercise([listed, chest], CHEST) is listed
+    assert same_exercise([back, chest], None) is back
+    assert same_exercise([unknown, back, chest], CHEST) is chest
+    assert same_exercise([back, unknown], CHEST) is unknown
+    assert same_exercise([back], CHEST) is None
 
 
 async def test_a_new_name_shows_everywhere(
@@ -210,6 +304,32 @@ async def test_a_name_that_is_refused(exercises: ExerciseService, work: InMemory
         await exercises.update(ALICE, bench.id, name="")
 
     assert saved(work) == {"Dips": dips, "Bench": bench}
+
+
+async def test_the_name_of_an_exercise_that_left_the_list(
+    exercises: ExerciseService, work: InMemoryUnitOfWork, clock: FakeClock
+) -> None:
+    former = await removed(exercises, work, clock, "Dips", CHEST)
+    same, other = [
+        await exercises.create(ALICE, name=name, muscle=muscle)
+        for name, muscle in (("Bench dips", CHEST), ("Bar dips", TRICEPS))
+    ]
+
+    # It may be the same exercise: its owner can merge them.
+    with pytest.raises(ExerciseExistsError):
+        await exercises.update(ALICE, same.id, name="Dips")
+    # The muscle can change at the same time.
+    with pytest.raises(ExerciseExistsError):
+        await exercises.update(ALICE, other.id, name="Dips", muscle=CHEST)
+    # Not with another muscle: nothing of the former one moves to this one.
+    with pytest.raises(InvalidInputError, match="no other exercise with this name"):
+        await exercises.merge(ALICE, other.id, "Dips")
+    renamed = await exercises.update(ALICE, other.id, name="Dips")
+
+    assert work.saved_exercises == {former.id: former, same.id: same, other.id: renamed}
+    # What the two share is only a name.
+    assert (await exercises.update(ALICE, former.id, muscle=BACK)).hidden
+    assert (await exercises.update(ALICE, other.id, muscle=BACK)).name == "Dips"
 
 
 async def test_the_muscles_of_several_exercises(
@@ -275,6 +395,30 @@ async def test_merging_into_an_exercise_that_left_the_list(
 
     # It is in a workout again.
     assert saved(work) == {"Dips": dips}
+
+
+async def test_correcting_the_muscle_then_merging_takes_the_history_back(
+    exercises: ExerciseService, work: InMemoryUnitOfWork, clock: FakeClock
+) -> None:
+    former = await removed(exercises, work, clock, "Dips", CHEST)
+    # Added again with a wrong muscle, and done once.
+    added = await exercises.create(ALICE, name="dips", muscle=TRICEPS)
+    do(work, added)
+
+    with pytest.raises(InvalidInputError, match="no other exercise with this name"):
+        await exercises.merge(ALICE, added.id, "Dips")
+    # Nothing moves by itself: it could not be undone.
+    await exercises.update(ALICE, added.id, muscle=CHEST)
+    assert {*work.saved_exercises} == {former.id, added.id}
+
+    kept = await exercises.merge(ALICE, added.id, "dips")
+
+    assert kept == replace(former, hidden=False, updated_at=clock.now())
+    assert work.saved_exercises == {former.id: kept}
+    done = [
+        each.exercise_id for log in work.saved_workout_logs.values() for _, each in log.exercises
+    ]
+    assert done == [former.id] * 2
 
 
 async def test_an_exercise_only_merges_into_another_one_of_the_same_member(

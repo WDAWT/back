@@ -25,9 +25,14 @@ TASKS = f"In the order to follow. From 1 to {MAX_TASKS}, each with its own metho
 EXERCISES = f"One, or two for a bi-set or a superset, or from 2 to {MAX_EXERCISES} for a circuit"
 EXERCISE_NAME = (
     f"{NAME}. Whatever its case, that of one of your exercises. Any other name adds an exercise to"
-    " your list"
+    " your list. That of one that you deleted brings it back with its history, unless `muscle` is"
+    " another one"
 )
-MUSCLE = "Given to the exercise when it has none, such as a new one. Ignored otherwise"
+MUSCLE = (
+    "Given to the exercise when it has none, such as a new one. Ignored when the one in your list"
+    " has a muscle. With another muscle than one that you deleted, the name adds a new exercise,"
+    " without the former history"
+)
 SETS = (
     f"For a group, only one: it is done again at each round. Otherwise, at most {MAX_SETS}, and at"
     " least 2 for a top set, which comes first, and for a drop set"

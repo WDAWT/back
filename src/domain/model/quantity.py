@@ -13,8 +13,8 @@ def is_storable(quantity: Decimal) -> bool:
     return 0 < quantity <= MAX_QUANTITY and quantity == round(quantity, 3)
 
 
-def check_quantity(quantity: Decimal) -> None:
+def check_quantity(quantity: Decimal, name: str = "quantity") -> None:
     if not is_storable(quantity):
         raise InvalidQuantityError(
-            f"The quantity must be more than 0 and at most {MAX_QUANTITY}, with 3 decimals at most."
+            f"The {name} must be more than 0 and at most {MAX_QUANTITY}, with 3 decimals at most."
         )

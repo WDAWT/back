@@ -1,12 +1,13 @@
 """The exercises of each member through the API, on the real database."""
 
 import asyncio
+from datetime import UTC, datetime
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import httpx
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import func, insert, select
 
 from src.adapters.sqlalchemy.models import ExerciseRow, WorkoutExerciseRow
 from src.container import Container
@@ -232,6 +233,67 @@ async def test_a_new_name_typed_in_several_ways_in_the_same_workout(
     assert {name: each["muscle"] for name, each in exercises.items()} == {
         "Curl": None,
         "DİPS": "chest",
+    }
+
+
+async def test_the_order_of_the_exercises_that_have_the_same_name(
+    client: httpx.AsyncClient, alice: Headers, container: Container
+) -> None:
+    """The one in the list, then those that left it, from the last changed to the first."""
+    owner = UUID((await client.get(f"{API}/users/me", headers=alice)).json()["id"])
+    # Their place in the table, and in time, is not the one of the answer.
+    days = {"back": 2, "chest": 3, "triceps": 0, "biceps": 1, "abs": 4}
+    async with container.database.engine.begin() as connection:
+        for muscle, day in days.items():
+            changed = datetime(2026, 12, 1 + day, tzinfo=UTC)
+            await connection.execute(
+                insert(ExerciseRow).values(
+                    id=uuid4(),
+                    owner_id=owner,
+                    name="Pull",
+                    muscle=muscle,
+                    hidden=muscle != "triceps",
+                    created_at=changed,
+                    updated_at=changed,
+                )
+            )
+
+    async with container.database.unit_of_work() as work:
+        named = await work.exercises.named(owner, ["PULL"])
+
+    assert [each.muscle for each in named["PULL"]] == ["triceps", "abs", "chest", "back", "biceps"]
+
+
+async def test_two_exercises_with_the_same_name_at_the_same_time(
+    client: httpx.AsyncClient, alice: Headers, container: Container
+) -> None:
+    """One of them left the list. Only the rules prevent it otherwise, so ask both together."""
+    async with container.database.engine.begin() as connection:
+        owner = (await client.get(f"{API}/users/me", headers=alice)).json()["id"]
+        for muscle in ("chest", "back"):
+            await connection.execute(
+                insert(ExerciseRow).values(
+                    id=uuid4(),
+                    owner_id=owner,
+                    name="Pull",
+                    muscle=muscle,
+                    hidden=True,
+                    created_at=func.now(),
+                    updated_at=func.now(),
+                )
+            )
+
+    answers = await asyncio.gather(
+        *(
+            client.post(EXERCISES, json={"name": "PULL", "muscle": muscle}, headers=alice)
+            for muscle in ("chest", "back", "biceps")
+        )
+    )
+
+    assert sorted(each.status_code for each in answers) == [201, 409, 409]
+    [created] = [each.json() for each in answers if each.status_code == 201]
+    assert await mine(client, alice) == {
+        "PULL": NEVER_DONE | created | {"workouts": []},
     }
 
 

@@ -22,6 +22,7 @@ from sqlalchemy import (
     UniqueConstraint,
     false,
     func,
+    text,
     true,
 )
 from sqlalchemy.dialects.postgresql import JSONB
@@ -241,12 +242,15 @@ class FoodRow(Base):
     protein: Mapped[Decimal]
     fiber: Mapped[Decimal | None]
     fat: Mapped[Decimal]
+    # In the same unit, for those that are counted, such as an egg.
+    piece_weight: Mapped[Decimal | None]
     created_at: Mapped[datetime]
     updated_at: Mapped[datetime]
 
     __table_args__ = (
         CheckConstraint("name <> ''", name="name_not_empty"),
         CheckConstraint("unit IN ('gram', 'milliliter')", name="unit"),
+        CheckConstraint("piece_weight > 0", name="piece_weight_positive"),
         CheckConstraint("num_nonnulls(owner_id, ciqual_code) = 1", name="owner_or_ciqual"),
         CheckConstraint("energy_kcal BETWEEN 0 AND 900", name="energy_kcal_range"),
         CheckConstraint(
@@ -295,6 +299,8 @@ class MealFoodRow(Base):
     )
     position: Mapped[int]
     quantity: Mapped[Decimal]
+    # How many of them make this quantity. Empty when it was weighed.
+    pieces: Mapped[Decimal | None]
 
     # In the same query as the quantity, so that both always speak of the same unit.
     food: Mapped[FoodRow] = relationship(lazy="joined", innerjoin=True, viewonly=True)
@@ -302,6 +308,7 @@ class MealFoodRow(Base):
     __table_args__ = (
         CheckConstraint("position >= 1", name="position_positive"),
         CheckConstraint("quantity > 0", name="quantity_positive"),
+        CheckConstraint("pieces > 0", name="pieces_positive"),
     )
     __mapper_args__ = MAY_BE_GONE
 
@@ -334,7 +341,7 @@ class ExerciseRow(Base):
     __tablename__ = "exercises"
 
     id: Mapped[UUID] = mapped_column(primary_key=True)
-    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     name: Mapped[str] = mapped_column(String(100))
     muscle: Mapped[str | None] = mapped_column(String(20))
     hidden: Mapped[bool]
@@ -348,9 +355,15 @@ class ExerciseRow(Base):
             " 'abs', 'quads', 'hamstrings', 'glutes', 'calves', 'other')",
             name="muscle",
         ),
-        # Like the usernames: "Bench" and "bench" are the same exercise. It also serves the foreign
-        # key.
-        Index("uq_exercises_owner_id_name", owner_id, func.lower(name), unique=True),
+        # Like the usernames: "Bench" and "bench" are the same exercise. Only in the list: one that
+        # left it keeps its name and its history, next to a new one for another muscle.
+        Index(
+            "uq_exercises_owner_id_name",
+            owner_id,
+            func.lower(name),
+            unique=True,
+            postgresql_where=text("NOT hidden"),
+        ),
     )
 
 

@@ -156,6 +156,23 @@ async def test_a_meal_can_be_made_of_supplements_only(meals: MealService) -> Non
     assert bedtime.totals == Totals()
 
 
+async def test_a_food_can_be_counted(meals: MealService) -> None:
+    """The pieces say how it was entered. What it brings always comes from the quantity."""
+    weighed = await meals.create(ALICE, name="Weighed", foods=[eat(RICE, "150")], supplements=[])
+    counted = await meals.create(
+        ALICE, name="Counted", foods=[eat(RICE, "150") | {"pieces": Decimal(3)}], supplements=[]
+    )
+
+    assert [each.pieces for each in weighed.foods + counted.foods] == [None, 3]
+    assert counted.totals == weighed.totals
+
+    renamed = await meals.update(ALICE, counted.id, name="Eggs")
+    weighed_again = await meals.update(ALICE, counted.id, foods=[eat(RICE, "150")])
+
+    assert renamed.foods == counted.foods
+    assert weighed_again.foods == weighed.foods
+
+
 async def test_correcting_a_food_or_a_supplement_corrects_the_meals(
     meals: MealService, work: InMemoryUnitOfWork
 ) -> None:
@@ -174,6 +191,12 @@ async def test_correcting_a_food_or_a_supplement_corrects_the_meals(
         ([eat(RICE, "0")], [], InvalidQuantityError, "more than 0"),
         ([eat(RICE, "0.0001")], [], InvalidQuantityError, "3 decimals"),
         ([], [take(WHEY, "-1")], InvalidQuantityError, "more than 0"),
+        (
+            [eat(RICE) | {"pieces": Decimal(0)}],
+            [],
+            InvalidQuantityError,
+            "number of pieces must be more than 0",
+        ),
         ([eat(RICE), eat(RICE, "50")], [], InvalidInputError, "same food"),
         ([], [take(WHEY), take(WHEY)], InvalidInputError, "same supplement"),
         ([eat(uuid4())], [], InvalidInputError, "food does not exist"),
@@ -188,7 +211,8 @@ async def test_correcting_a_food_or_a_supplement_corrects_the_meals(
         ),
     ],
     ids=[
-        *("empty", "no food", "4 decimals", "negative", "food twice", "supplement twice"),
+        *("empty", "no food", "4 decimals", "negative", "no piece"),
+        *("food twice", "supplement twice"),
         *("unknown food", "food of Bob", "unknown supplement", "supplement of Bob", "too many"),
     ],
 )
