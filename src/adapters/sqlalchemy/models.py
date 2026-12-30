@@ -153,6 +153,9 @@ class SupplementRow(Base):
     )
 
 
+_WEEK = "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"
+
+
 class DoseRow(Base):
     __tablename__ = "doses"
 
@@ -162,11 +165,22 @@ class DoseRow(Base):
     starts_on: Mapped[date] = mapped_column(primary_key=True)
     dose_amount: Mapped[Decimal]
     intakes_per_day: Mapped[int]
+    # In the order of the week. The default serves the previous version, like those of `UserRow`.
+    weekdays: Mapped[list[str]] = mapped_column(
+        ARRAY(String(10)), server_default=f"{{{','.join(_WEEK)}}}"
+    )
+    # How many they are, for v0.7, which reads and writes it during the deployment. When the two do
+    # not agree, v0.7 wrote the dose. The next version removes it.
     days_per_week: Mapped[int]
 
     __table_args__ = (
         CheckConstraint("dose_amount > 0", name="dose_amount_positive"),
         CheckConstraint("intakes_per_day >= 1", name="intakes_per_day_positive"),
+        CheckConstraint(
+            "cardinality(weekdays) BETWEEN 1 AND 7"
+            f" AND weekdays <@ ARRAY[{', '.join(f"'{day}'" for day in _WEEK)}]::varchar[]",
+            name="weekdays",
+        ),
         CheckConstraint("days_per_week BETWEEN 1 AND 7", name="days_per_week_range"),
     )
 

@@ -64,7 +64,6 @@ async def add(supplements: SupplementService, owner: User = ALICE) -> Supplement
         dose_amount=Decimal(2),
         dose_unit=DoseUnit.CAPSULE,
         intakes_per_day=2,
-        days_per_week=7,
     )
 
 

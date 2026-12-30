@@ -56,6 +56,7 @@ PLANNED_BENCH = UUID(int=11)
 BENCH_PRESS = UUID(int=13)
 NEW_YEAR = UUID(int=14)
 DONE_BENCH = UUID(int=15)
+WEEK = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 PROGRESS = UUID(int=16)
 
 
@@ -102,6 +103,7 @@ def dose(**changes: object) -> DoseRow:
         "starts_on": date(2027, 1, 8),
         "dose_amount": Decimal("0.001"),
         "intakes_per_day": 1,
+        "weekdays": WEEK,
         "days_per_week": 7,
     }
     return DoseRow(**values | changes)
@@ -380,7 +382,9 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         token(),
         supplement(purchase_url="https://shop.example/creatine"),
         dose(),
-        dose(days_per_week=1),
+        dose(weekdays=["sunday"], days_per_week=1),
+        # As v0.7 writes it.
+        dose(weekdays=None, days_per_week=1),
         restock(quantity=Decimal("0.001")),
         notification(),
         notification(supplement_id=MAGNESIUM),
@@ -477,6 +481,9 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (dose(intakes_per_day=0), "ck_doses_intakes_per_day_positive"),
         (dose(days_per_week=0), "ck_doses_days_per_week_range"),
         (dose(days_per_week=8), "ck_doses_days_per_week_range"),
+        (dose(weekdays=[]), "ck_doses_weekdays"),
+        (dose(weekdays=["Monday"]), "ck_doses_weekdays"),
+        (dose(weekdays=[*WEEK, "monday"]), "ck_doses_weekdays"),
         (restock(quantity=Decimal(0)), "ck_restocks_quantity_positive"),
         (notification(title=""), "ck_notifications_title_not_empty"),
         (notification(description=""), "ck_notifications_description_not_empty"),

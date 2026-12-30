@@ -511,7 +511,7 @@ async def test_the_marks_are_always_locked_in_the_same_order(
             owner_id=owner_id,
             name=f"{number}",
             dose_unit=DoseUnit.CAPSULE,
-            doses=(Dose(container.clock.today(), Decimal(1), 1, 7),),
+            doses=(Dose(container.clock.today(), Decimal(1), 1),),
             created_at=now,
             updated_at=now,
         )

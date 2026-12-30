@@ -13,7 +13,14 @@ from src.domain.model.image import ImageSlot, supplement_prefix
 from src.domain.model.nutrition import Nutrition
 from src.domain.model.restock_list import bought_again
 from src.domain.model.stock import estimate_stock
-from src.domain.model.supplement import Dose, DoseUnit, Supplement, SupplementChanges
+from src.domain.model.supplement import (
+    EVERY_DAY,
+    Dose,
+    DoseUnit,
+    Supplement,
+    SupplementChanges,
+    Weekday,
+)
 from src.domain.model.user import Role, User
 from src.domain.ports.clock import Clock
 from src.domain.ports.unit_of_work import UnitOfWork
@@ -49,7 +56,7 @@ class SupplementService:
         dose_amount: Decimal,
         dose_unit: DoseUnit,
         intakes_per_day: int,
-        days_per_week: int,
+        weekdays: tuple[Weekday, ...] = EVERY_DAY,
         description: str | None = None,
         purchase_url: str | None = None,
         affiliate_code: str | None = None,
@@ -67,7 +74,7 @@ class SupplementService:
             affiliate_code=affiliate_code,
             strength=strength,
             dose_unit=dose_unit,
-            doses=(Dose(self._clock.today(), dose_amount, intakes_per_day, days_per_week),),
+            doses=(Dose(self._clock.today(), dose_amount, intakes_per_day, weekdays),),
             timing=timing,
             nutrition=nutrition,
             created_at=now,

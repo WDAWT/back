@@ -8,7 +8,7 @@ from sqlalchemy.orm import joinedload
 from src.adapters.sqlalchemy.models import DoseRow, SupplementRow, UserRow
 from src.adapters.sqlalchemy.repository import SqlAlchemyRepository
 from src.domain.model.nutrition import Nutrition
-from src.domain.model.supplement import Dose, DoseUnit, Supplement
+from src.domain.model.supplement import Dose, DoseUnit, Supplement, Weekday, usual_weekdays
 from src.domain.ports.supplement_repository import SupplementRepository
 
 
@@ -84,7 +84,8 @@ class SqlAlchemySupplementRepository(
                     starts_on=dose.starts_on,
                     dose_amount=dose.amount,
                     intakes_per_day=dose.intakes_per_day,
-                    days_per_week=dose.days_per_week,
+                    weekdays=list(dose.weekdays),
+                    days_per_week=len(dose.weekdays),
                 )
                 for dose in entity.doses
             ],
@@ -111,11 +112,18 @@ class SqlAlchemySupplementRepository(
                     starts_on=dose.starts_on,
                     amount=dose.dose_amount,
                     intakes_per_day=dose.intakes_per_day,
-                    days_per_week=dose.days_per_week,
+                    weekdays=_weekdays_of(dose),
                 )
                 for dose in row.doses
             ),
         )
+
+
+def _weekdays_of(row: DoseRow) -> tuple[Weekday, ...]:
+    """v0.7 only writes how many they are, and leaves what the column holds by default."""
+    if len(row.weekdays) != row.days_per_week:
+        return usual_weekdays(row.days_per_week)
+    return tuple(Weekday(day) for day in row.weekdays)
 
 
 def nutrition_of(row: SupplementRow) -> Nutrition | None:

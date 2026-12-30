@@ -99,6 +99,7 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - Ideas and bugs take no comments and no replies. An admin only explains why one is declined.
 - Once an admin takes up a post, its author can neither edit nor delete it: the trace of what was asked would be lost.
 - Dose changes keep their history, so that the run-out date counts each period with its own dose.
+- A dose says which days of the week it is taken, not how many. The stock only goes down on these days.
 - A supplement in a meal counts in its totals when it has a nutrition, but never changes the stock, which follows the dose.
 - Deleting a food, a supplement or a meal removes it from where it was used. The front end warns first.
 - A diet day is a model without a date, not a diary of what was eaten.
