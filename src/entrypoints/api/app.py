@@ -16,6 +16,7 @@ from src.entrypoints.api.routers import (
     feedback,
     foods,
     health,
+    health_charts,
     health_entries,
     meals,
     notifications,
@@ -78,6 +79,7 @@ def create_app(container: Container) -> FastAPI:
     api.include_router(diet_days.router)
     api.include_router(feedback.router)
     api.include_router(health_entries.router)
+    api.include_router(health_charts.router)
     api.include_router(notifications.router)
     api.include_router(restock_emails.router)
     api.include_router(calendars.router)

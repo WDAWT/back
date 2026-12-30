@@ -36,6 +36,14 @@ class SqlAlchemyHealthEntryRepository(
         )
         return Page([self._to_entity(row) for row in rows], total.scalar_one())
 
+    async def of_owner(self, owner_id: UUID) -> list[HealthEntry]:
+        rows = await self._session.scalars(
+            select(HealthEntryRow)
+            .where(HealthEntryRow.owner_id == owner_id)
+            .order_by(HealthEntryRow.starts_on, HealthEntryRow.period)
+        )
+        return [self._to_entity(row) for row in rows]
+
     async def starting_on(
         self, owner_id: UUID, period: HealthPeriod, days: Collection[date]
     ) -> list[HealthEntry]:

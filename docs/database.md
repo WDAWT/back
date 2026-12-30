@@ -40,6 +40,7 @@ erDiagram
     users ||--o{ charts : "looks at"
     charts ||--o{ chart_exercises : "shows"
     exercises ||--o{ chart_exercises : "is shown in"
+    users ||--o{ health_charts : "looks at"
 
     users {
         uuid id PK
@@ -297,6 +298,15 @@ erDiagram
         uuid chart_id PK, FK
         uuid exercise_id PK, FK
         smallint position
+    }
+    health_charts {
+        uuid id PK
+        uuid owner_id FK
+        smallint position
+        varchar name "optional"
+        jsonb settings
+        timestamptz created_at
+        timestamptz updated_at
     }
 ```
 
@@ -734,6 +744,19 @@ How a member felt, on a day or during a week.
 - The application only accepts a new entry for today and the 6 days before, or for this week and the previous one, depending on `health_frequency`. It checks them because "today" changes.
 - Nothing here says who can read an entry: `health_shared` decides for all of them, so none can have a visibility of its own.
 
+### `health_charts`
+
+What a member wants to see of their health entries. The numbers are never stored.
+
+| Column | Type | Constraints | Purpose |
+|---|---|---|---|
+| `id` | `uuid` | primary key | Identifier |
+| `owner_id` | `uuid` | references `users`, index | Whose it is, and the only one who can read it, whatever `health_shared` says |
+| `position` | `smallint` | at least 1 | The order the owner chose |
+| `name` | `varchar(100)` | optional, not empty | Empty when the front end writes one from the settings |
+| `settings` | `jsonb` | | The indicators, the form, the period, the goal, the colors and so on, like in [`charts`](#charts) |
+| `created_at`, `updated_at` | `timestamptz` | | Creation and last change |
+
 ## Run-out date
 
 The run-out date and the stock left are computed when they are read, never stored: they stay right when a dose or a restock changes.
@@ -819,6 +842,21 @@ Everything is computed from the logs when it is read. A **method** is here one o
 
 A weight or a number of repetitions only compares with the same exercise and the same method. The curve of a whole exercise therefore follows its heaviest method and leaves the others out. The volume, the intensity and the number of workouts add up over several exercises and methods.
 
+## Health charts
+
+Everything is computed from the health entries when it is read.
+
+- **No answer is never a 0.** It makes no point.
+- **A week answers for its seven days**, up to today, except for the days that have an entry of their own with an answer. This only happens around a change of frequency.
+- **A point is an entry, a week or a month.** An entry of a week has one point, on its Monday. A week and a month are the average of their days with an answer. The current ones are shown too: an average does not fall because it is not over, unlike a sum.
+- **The average, the lowest and the highest** are those of the days of the period with an answer. They are the same whatever a point stands for.
+- **The change** is in % since the first point that is not 0.
+
+| Example | By entry | By week | By month |
+|---|---|---|---|
+| Sleep of the week of December 28: 420 min. Of the week of January 4: 480 min | 420, 480 | 420, 480 | December: 420. January, with 3 days of the first week: 462 |
+| Weight of the week of January 4: 80 kg. Of Monday 4: 79 kg. Of Wednesday 6: 78 kg | 79, 78 | 79.571 | 79.571 |
+
 ## Why it is built this way
 
 - **`varchar` with a `CHECK` instead of an `ENUM` type** for units and roles: adding or removing a value is a simple change of constraint.
@@ -847,4 +885,5 @@ A weight or a number of repetitions only compares with the same exercise and the
 - **One main muscle for each exercise** instead of several with shares: the volume of a muscle stays a number of sets that anyone can count again.
 - **`jsonb` for the settings of a chart** instead of a column for each: there are fourteen of them, they only make sense together, and nothing searches in them.
 - **The days of a dose are an array** instead of a table: they are always read and written together, seven at most, and nothing refers to one of them.
+- **A table for the health charts** instead of a kind of `charts`: they share neither their indicators nor their exercises, and v0.7 keeps reading `charts` without meeting settings it does not know.
 - **`status` is a column, without a history**: only the current status is shown. A table of changes can come later without touching this one.

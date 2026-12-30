@@ -9,6 +9,7 @@ from src.adapters.sqlalchemy.email_link_repository import SqlAlchemyEmailLinkRep
 from src.adapters.sqlalchemy.exercise_repository import SqlAlchemyExerciseRepository
 from src.adapters.sqlalchemy.feedback_repository import SqlAlchemyFeedbackRepository
 from src.adapters.sqlalchemy.food_repository import SqlAlchemyFoodRepository
+from src.adapters.sqlalchemy.health_chart_repository import SqlAlchemyHealthChartRepository
 from src.adapters.sqlalchemy.health_entry_repository import SqlAlchemyHealthEntryRepository
 from src.adapters.sqlalchemy.meal_repository import SqlAlchemyMealRepository
 from src.adapters.sqlalchemy.notification_repository import SqlAlchemyNotificationRepository
@@ -47,6 +48,7 @@ class SqlAlchemyUnitOfWork(UnitOfWork):
         self.daily_emails = SqlAlchemyDailyEmailRepository(self._session)
         self.feedback = SqlAlchemyFeedbackRepository(self._session)
         self.health_entries = SqlAlchemyHealthEntryRepository(self._session)
+        self.health_charts = SqlAlchemyHealthChartRepository(self._session)
         return self
 
     async def __aexit__(self, *error: object) -> None:

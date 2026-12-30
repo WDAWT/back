@@ -29,6 +29,7 @@ from src.domain.model.feedback import (
     FeedbackView,
 )
 from src.domain.model.food import Food
+from src.domain.model.health_chart import HealthChart
 from src.domain.model.health_entry import HealthEntry, HealthPeriod
 from src.domain.model.meal import Meal, MealSupplement
 from src.domain.model.notification import Notification
@@ -55,6 +56,7 @@ from src.domain.ports.email_link_repository import EmailLinkRepository
 from src.domain.ports.exercise_repository import ExerciseRepository
 from src.domain.ports.feedback_repository import FeedbackRepository
 from src.domain.ports.food_repository import FoodRepository
+from src.domain.ports.health_chart_repository import HealthChartRepository
 from src.domain.ports.health_entry_repository import HealthEntryRepository
 from src.domain.ports.meal_repository import MealRepository
 from src.domain.ports.notification_repository import NotificationRepository
@@ -813,6 +815,10 @@ class InMemoryHealthEntryRepository(HealthEntryRepository):
         own.sort(key=lambda entry: (entry.starts_on, entry.period), reverse=True)
         return Page(own[offset : offset + limit], len(own))
 
+    async def of_owner(self, owner_id: UUID) -> list[HealthEntry]:
+        own = (entry for entry in self._entries.values() if entry.owner_id == owner_id)
+        return sorted(own, key=lambda entry: (entry.starts_on, entry.period))
+
     async def starting_on(
         self, owner_id: UUID, period: HealthPeriod, days: Collection[date]
     ) -> list[HealthEntry]:
@@ -832,6 +838,35 @@ class InMemoryHealthEntryRepository(HealthEntryRepository):
 
     async def delete(self, entry_id: UUID) -> None:
         self._entries.pop(entry_id, None)
+
+
+class InMemoryHealthChartRepository(HealthChartRepository):
+    def __init__(self, charts: dict[UUID, HealthChart]) -> None:
+        self._charts = charts
+
+    async def get(self, chart_id: UUID) -> HealthChart | None:
+        return self._charts.get(chart_id)
+
+    async def lock(self, chart_id: UUID) -> HealthChart:
+        if chart_id not in self._charts:
+            raise NotFoundError("Chart not found")
+        return self._charts[chart_id]
+
+    async def lock_all(self, owner_id: UUID) -> list[HealthChart]:
+        return await self.of_owner(owner_id)
+
+    async def of_owner(self, owner_id: UUID) -> list[HealthChart]:
+        own = (chart for chart in self._charts.values() if chart.owner_id == owner_id)
+        return sorted(own, key=lambda chart: chart.position)
+
+    async def add(self, chart: HealthChart) -> None:
+        self._charts[chart.id] = chart
+
+    async def update(self, chart: HealthChart) -> None:
+        self._charts[chart.id] = chart
+
+    async def delete(self, chart_id: UUID) -> None:
+        self._charts.pop(chart_id, None)
 
 
 class InMemoryDietDayRepository(DietDayRepository):
@@ -1047,6 +1082,7 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_daily_emails: dict[date, int] = {}
         self.saved_posts: dict[UUID, FeedbackPost] = {}
         self.saved_health_entries: dict[UUID, HealthEntry] = {}
+        self.saved_health_charts: dict[UUID, HealthChart] = {}
         # The post, then the voter.
         self.saved_votes: set[tuple[UUID, UUID]] = set()
 
@@ -1095,6 +1131,8 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.email_links = InMemoryEmailLinkRepository(self._links, self._revoked)
         self._health_entries = dict(self.saved_health_entries)
         self.health_entries = InMemoryHealthEntryRepository(self._health_entries)
+        self._health_charts = dict(self.saved_health_charts)
+        self.health_charts = InMemoryHealthChartRepository(self._health_charts)
         self._daily_emails = dict(self.saved_daily_emails)
         self.daily_emails = InMemoryDailyEmailRepository(self._daily_emails)
         return self
@@ -1116,4 +1154,5 @@ class InMemoryUnitOfWork(UnitOfWork):
         self.saved_links, self.saved_revoked_links = self._links, self._revoked
         self.saved_daily_emails = self._daily_emails
         self.saved_health_entries = self._health_entries
+        self.saved_health_charts = self._health_charts
         self.saved_posts, self.saved_votes = self._posts, self._votes

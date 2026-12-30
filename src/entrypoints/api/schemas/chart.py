@@ -73,7 +73,7 @@ class ChartSettingsRequest(RequestBody):
     colors: dict[Text, int] = Field(default={}, max_length=MAX_COLORS, description=COLOR)
 
     def to_settings(self) -> ChartSettings:
-        return ChartSettings(**_with_tuples(self.model_dump(exclude={"name"})))
+        return ChartSettings(**with_tuples(self.model_dump(exclude={"name"})))
 
 
 class CreateChartRequest(ChartSettingsRequest):
@@ -124,7 +124,7 @@ class EditChartRequest(RequestBody):
     )
 
     def to_changes(self) -> dict[str, Any]:
-        return _with_tuples(self.model_dump())
+        return with_tuples(self.model_dump())
 
 
 class ReorderChartsRequest(RequestBody):
@@ -339,7 +339,7 @@ class ChartResponse(BaseModel):
         )
 
 
-def _with_tuples(fields: dict[str, Any]) -> dict[str, Any]:
+def with_tuples(fields: dict[str, Any]) -> dict[str, Any]:
     """As the use cases expect them."""
     return {
         name: tuple(value) if isinstance(value, list) else value for name, value in fields.items()

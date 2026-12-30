@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, Query
 
 from src.domain.model.chart import MAX_CHARTS, Period
-from src.entrypoints.api.deps import CurrentUser, Services
+from src.entrypoints.api.deps import CurrentUser, PagePeriod, Services
 from src.entrypoints.api.errors import error
 from src.entrypoints.api.schemas.chart import (
     ChartDataResponse,
@@ -22,10 +22,6 @@ from src.entrypoints.api.schemas.chart import (
 UNKNOWN = error("not_found")
 INVALID = error("nothing_to_draw", "invalid_input", "validation_error")
 router = APIRouter(tags=["charts"], responses={401: error("invalid_access_token")})
-
-PagePeriod = Annotated[
-    Period, Query(description="That of the page, for the charts that have none of their own")
-]
 
 
 @router.get("/users/me/charts", summary="Read your own charts")

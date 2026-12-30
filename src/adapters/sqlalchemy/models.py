@@ -620,6 +620,26 @@ class ChartExerciseRow(Base):
     __mapper_args__ = MAY_BE_GONE
 
 
+class HealthChartRow(Base):
+    """What a chart of the health entries shows. Its numbers are never stored either."""
+
+    __tablename__ = "health_charts"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int]
+    # Without it, the front end writes one from the settings.
+    name: Mapped[str | None] = mapped_column(String(100))
+    settings: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        CheckConstraint("position >= 1", name="position_positive"),
+        CheckConstraint("name <> ''", name="name_not_empty"),
+    )
+
+
 class DietDayRow(Base):
     __tablename__ = "diet_days"
 

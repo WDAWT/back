@@ -8,6 +8,7 @@ from src.domain.ports.email_link_repository import EmailLinkRepository
 from src.domain.ports.exercise_repository import ExerciseRepository
 from src.domain.ports.feedback_repository import FeedbackRepository
 from src.domain.ports.food_repository import FoodRepository
+from src.domain.ports.health_chart_repository import HealthChartRepository
 from src.domain.ports.health_entry_repository import HealthEntryRepository
 from src.domain.ports.meal_repository import MealRepository
 from src.domain.ports.notification_repository import NotificationRepository
@@ -48,6 +49,7 @@ class UnitOfWork(ABC):
     daily_emails: DailyEmailRepository
     feedback: FeedbackRepository
     health_entries: HealthEntryRepository
+    health_charts: HealthChartRepository
 
     @abstractmethod
     async def __aenter__(self) -> Self: ...

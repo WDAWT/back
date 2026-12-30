@@ -23,6 +23,7 @@ from src.adapters.sqlalchemy.models import (
     FeedbackPostRow,
     FeedbackVoteRow,
     FoodRow,
+    HealthChartRow,
     HealthEntryRow,
     MealFoodRow,
     MealRow,
@@ -341,6 +342,18 @@ def health_entry(**changes: object) -> HealthEntryRow:
     return HealthEntryRow(**values | changes)
 
 
+def health_chart(**changes: object) -> HealthChartRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "owner_id": ALICE,
+        "position": 1,
+        "settings": {"indicators": ["weight"]},
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return HealthChartRow(**values | changes)
+
+
 SCORES = ("sleep_quality", "digestion_quality", "stress_level", "pain_level", "fatigue_level")
 # January 1, 2027 is a Friday.
 MONDAY = date(2027, 1, 4)
@@ -442,6 +455,7 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         one_done(position=2, reps=1, weight_kg=Decimal("0.001")),
         one_done(position=2, reps=1000, weight_kg=Decimal("22.5")),
         chart(name="Strength", settings={}),
+        health_chart(name="Weight", settings={}),
         # Two charts can have the same position while their owner moves them.
         chart(position=1),
         chart_exercise(),
@@ -609,6 +623,9 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (chart(owner_id=uuid4()), "fk_charts_owner_id_users"),
         (chart(position=0), "ck_charts_position_positive"),
         (chart(name=""), "ck_charts_name_not_empty"),
+        (health_chart(owner_id=uuid4()), "fk_health_charts_owner_id_users"),
+        (health_chart(position=0), "ck_health_charts_position_positive"),
+        (health_chart(name=""), "ck_health_charts_name_not_empty"),
         (chart_exercise(chart_id=uuid4()), "fk_chart_exercises_chart_id_charts"),
         (chart_exercise(exercise_id=uuid4()), "fk_chart_exercises_exercise_id_exercises"),
         (chart_exercise(position=0), "ck_chart_exercises_position_positive"),
@@ -778,7 +795,7 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
             *(token(), restock(), notification(supplement_id=MAGNESIUM), notification()),
             *(meal_food(), meal_supplement(), diet_day_meal(), diet_day_meal(meal_time=time(20))),
             *(email_link(), vote(), health_entry(), one_set(), restock_calendar()),
-            *(one_done(), chart_exercise()),
+            *(one_done(), chart_exercise(), health_chart()),
         ]
     )
     await session.flush()
