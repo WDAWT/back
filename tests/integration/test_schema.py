@@ -414,6 +414,8 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         health_entry(sleep_minutes=0, sleep_quality=0, digestion_quality=0, stress_level=0),
         health_entry(sleep_minutes=1440, pain_level=10, fatigue_level=10),
         health_entry(sleep_minutes=None, has_soreness=False),
+        health_entry(sleep_minutes=None, weight_kg=Decimal("0.001")),
+        health_entry(sleep_minutes=None, weight_kg=Decimal(500)),
         health_entry(sleep_minutes=None, notes="Tired"),
         health_entry(has_soreness=True),
         health_entry(has_soreness=True, soreness_areas="Legs"),
@@ -534,6 +536,8 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (health_entry(owner_id=uuid4()), "fk_health_entries_owner_id_users"),
         (health_entry(period="month"), "ck_health_entries_period"),
         (health_entry(period="week"), "ck_health_entries_week_starts_on_monday"),
+        (health_entry(weight_kg=0), "ck_health_entries_weight_kg"),
+        (health_entry(weight_kg=Decimal("500.001")), "ck_health_entries_weight_kg"),
         (health_entry(sleep_minutes=-1), "ck_health_entries_sleep_minutes"),
         (health_entry(sleep_minutes=1441), "ck_health_entries_sleep_minutes"),
         *(

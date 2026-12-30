@@ -2,14 +2,17 @@
 
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from enum import StrEnum
 from typing import TypedDict, Unpack
 from uuid import UUID
 
 from src.domain.exceptions import EmptyHealthEntryError, InvalidInputError
+from src.domain.model.quantity import is_storable
 from src.domain.model.text import clean_text
 from src.domain.model.user import HealthFrequency
 
+MAX_WEIGHT_KG = 500
 MAX_SCORE = 10
 MAX_SLEEP_MINUTES = 24 * 60
 # What can still be filled in, the current one included. Whoever forgets one can catch up.
@@ -24,6 +27,7 @@ class HealthPeriod(StrEnum):
 class HealthAnswers(TypedDict, total=False):
     """What a member fills in. In a change, a missing field stays as it is."""
 
+    weight_kg: Decimal | None
     sleep_minutes: int | None
     sleep_quality: int | None
     digestion_quality: int | None
@@ -47,6 +51,8 @@ class HealthEntry:
     starts_on: date
     created_at: datetime
     updated_at: datetime
+    # For a week, its average.
+    weight_kg: Decimal | None = None
     # For a week, the average of a night.
     sleep_minutes: int | None = None
     # From 0 to 10. For the first two, 10 is the best. For the three others, 0 is none.
@@ -61,6 +67,12 @@ class HealthEntry:
 
     def cleaned(self) -> HealthEntry:
         """Ready to be saved: tidies the texts and checks the rules."""
+        weight = self.weight_kg
+        if weight is not None and not (is_storable(weight) and weight <= MAX_WEIGHT_KG):
+            raise InvalidInputError(
+                f"The weight must be more than 0 and at most {MAX_WEIGHT_KG} kg, with 3 decimals at"
+                " most."
+            )
         scores = {
             "sleep quality": self.sleep_quality,
             "digestion quality": self.digestion_quality,
@@ -75,7 +87,7 @@ class HealthEntry:
         if areas is not None and not self.has_soreness:
             raise InvalidInputError("The areas only go with a soreness.")
         notes = clean_text("notes", self.notes, 2000)
-        answers = (self.sleep_minutes, *scores.values(), self.has_soreness, notes)
+        answers = (weight, self.sleep_minutes, *scores.values(), self.has_soreness, notes)
         if all(answer is None for answer in answers):
             raise EmptyHealthEntryError
         return replace(self, soreness_areas=areas, notes=notes)

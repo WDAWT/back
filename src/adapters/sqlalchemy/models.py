@@ -755,6 +755,7 @@ class HealthEntryRow(Base):
     period: Mapped[str] = mapped_column(String(20))
     # The day, or the Monday of the week.
     starts_on: Mapped[date]
+    weight_kg: Mapped[Decimal | None]
     sleep_minutes: Mapped[int | None]
     sleep_quality: Mapped[int | None]
     digestion_quality: Mapped[int | None]
@@ -774,6 +775,7 @@ class HealthEntryRow(Base):
         CheckConstraint(
             "period = 'day' OR EXTRACT(isodow FROM starts_on) = 1", name="week_starts_on_monday"
         ),
+        CheckConstraint("weight_kg > 0 AND weight_kg <= 500", name="weight_kg"),
         CheckConstraint("sleep_minutes BETWEEN 0 AND 1440", name="sleep_minutes"),
         # Both functions ignore the scores that are not given.
         CheckConstraint(
@@ -783,6 +785,7 @@ class HealthEntryRow(Base):
         CheckConstraint("soreness_areas IS NULL OR has_soreness IS TRUE", name="soreness_areas"),
         CheckConstraint("soreness_areas <> '' AND notes <> ''", name="texts_not_empty"),
         CheckConstraint(
-            f"num_nonnulls(sleep_minutes, {_SCORES}, has_soreness, notes) >= 1", name="not_empty"
+            f"num_nonnulls(weight_kg, sleep_minutes, {_SCORES}, has_soreness, notes) >= 1",
+            name="not_empty",
         ),
     )

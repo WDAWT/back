@@ -208,6 +208,7 @@ erDiagram
         uuid owner_id FK
         varchar period
         date starts_on
+        numeric weight_kg "optional"
         smallint sleep_minutes "optional"
         smallint sleep_quality "optional"
         smallint digestion_quality "optional"
@@ -719,6 +720,7 @@ How a member felt, on a day or during a week.
 | `owner_id` | `uuid` | references `users`, unique with `starts_on` and `period` | Who it is about, and the only one who can change it |
 | `period` | `varchar(20)` | `day` or `week` | What it covers. It stays the same when the frequency changes. |
 | `starts_on` | `date` | a Monday for a week | The day, or the first day of the week |
+| `weight_kg` | `numeric(10,3)` | optional, greater than 0, at most 500 | For a week, its average |
 | `sleep_minutes` | `smallint` | optional, from 0 to 1440 | Time slept. For a week, the average of a night |
 | `sleep_quality`, `digestion_quality` | `smallint` | optional, from 0 to 10 | 10 is the best |
 | `stress_level`, `pain_level`, `fatigue_level` | `smallint` | optional, from 0 to 10 | 0 is none |
@@ -833,7 +835,7 @@ A weight or a number of repetitions only compares with the same exercise and the
 - **A table for the calendar instead of columns in `users`**: a calendar reads it with the token alone, writes in it every hour, and never waits for a change of the account.
 - **`restock_emailed_at` belongs to the supplement**, and not to a restock like `reminded_at`: a small purchase that leaves it below the threshold must not cause a new e-mail.
 - **One table for the days and the weeks**: both ask the same questions, and a member can go from one to the other.
-- **A column for each health question** instead of a table of questions: there are eight of them, always read together, and each has its own limits.
+- **A column for each health question** instead of a table of questions: there are nine of them, always read together, and each has its own limits.
 - **The same tables for the six training methods** instead of a table for each: only the number of rows and the place of the rest change. A new method is a new value of `method`.
 - **One row for an exercise of a group**, repeated `rounds` times, instead of a row for each round: every round is the same.
 - **`kind` is stored** instead of guessed from what the day contains: a day can lose all its meals or its workout, and it stays what its owner chose.

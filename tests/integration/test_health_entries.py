@@ -19,6 +19,7 @@ from tests.integration.helpers import Headers, add, ago, bearer, register
 ME = "/api/v1/users/me"
 MINE, PERIODS, ENTRIES = f"{ME}/health-entries", f"{ME}/health-periods", "/api/v1/health-entries"
 NO_ANSWER = {
+    "weight_kg": None,
     "sleep_minutes": None,
     "sleep_quality": None,
     "digestion_quality": None,
@@ -30,6 +31,7 @@ NO_ANSWER = {
     "notes": None,
 }
 COMPLETE = {
+    "weight_kg": 72.4,
     "sleep_minutes": 440,
     "sleep_quality": 7,
     "digestion_quality": 8,
@@ -127,6 +129,13 @@ async def test_no_answer_is_not_a_zero(client: httpx.AsyncClient, alice: Headers
         ({}, "empty_health_entry"),
         ({"notes": "  "}, "empty_health_entry"),
         ({"soreness_areas": ""}, "empty_health_entry"),
+        ({"weight_kg": 0}, "invalid_input"),
+        ({"weight_kg": -1}, "invalid_input"),
+        ({"weight_kg": 500.001}, "invalid_input"),
+        ({"weight_kg": 72.0001}, "invalid_input"),
+        ({"weight_kg": 1e300}, "invalid_input"),
+        ({"weight_kg": "NaN"}, "validation_error"),
+        ({"weight_kg": "72,4"}, "validation_error"),
         ({"sleep_minutes": 1441}, "invalid_input"),
         ({"sleep_minutes": -1}, "invalid_input"),
         ({"sleep_quality": 11}, "invalid_input"),
@@ -157,6 +166,22 @@ async def test_invalid_answers_are_refused(
     )
     assert (edited.status_code, edited.json()["code"]) == (422, code)
     assert (await history(client, alice))["items"] == [entry]
+
+
+@pytest.mark.parametrize("weight", [0.001, 72.4, "72.125", 499.999, 500, f"72.{'0' * 5000}"])
+async def test_a_weight_alone_keeps_its_exact_value(
+    client: httpx.AsyncClient, alice: Headers, weight: float | str
+) -> None:
+    entry = await fill_in(client, alice, ago(0), weight_kg=weight)
+
+    assert entry == entry | NO_ANSWER | {"weight_kg": float(weight)}
+    assert (await history(client, alice))["items"] == [entry]
+
+    path = f"{ENTRIES}/{entry['id']}"
+    corrected = await client.patch(path, json={"weight_kg": 70, "pain_level": 0}, headers=alice)
+    assert corrected.json() == entry | {"weight_kg": 70, "pain_level": 0}
+    cleared = await client.patch(path, json={"weight_kg": None}, headers=alice)
+    assert cleared.json() == entry | {"weight_kg": None, "pain_level": 0}
 
 
 async def test_the_longest_texts(client: httpx.AsyncClient, alice: Headers) -> None:
