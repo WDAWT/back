@@ -20,6 +20,10 @@ class HealthEntryRepository(ABC):
         """From the newest to the oldest. A week comes before its Monday."""
 
     @abstractmethod
+    async def of_owner(self, owner_id: UUID) -> list[HealthEntry]:
+        """All of them, from the oldest to the newest."""
+
+    @abstractmethod
     async def starting_on(
         self, owner_id: UUID, period: HealthPeriod, days: Collection[date]
     ) -> list[HealthEntry]:

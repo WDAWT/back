@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict
 from collections.abc import Iterable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, timedelta
 from statistics import fmean
 from typing import NamedTuple
@@ -222,15 +222,8 @@ class Drawing:
         )
 
     def _start(self) -> date:
-        """Always on a Monday, or on the first day of a month, so that the first point is whole."""
-        weeks = self._period.weeks
-        if weeks is None and self._first_on is not None:
-            start = self._first_on
-        else:
-            start = monday_of(self._today) - ((weeks or 4) - 1) * WEEK
-        if self._settled.form is not ChartForm.WEEK and self._settled.by is Step.MONTH:
-            return start.replace(day=1)
-        return monday_of(start)
+        by_month = self._settled.form is not ChartForm.WEEK and self._settled.by is Step.MONTH
+        return start_of(self._period, self._today, self._first_on, by_month=by_month)
 
     def _without_muscle(self, lifts: Iterable[Lift]) -> tuple[Exercise, ...]:
         found = {self._exercises[lift.track.exercise_id] for lift in lifts}
@@ -320,7 +313,7 @@ class Drawing:
         # Only what adds up: a week without a heavy set does not make its weight 0.
         if self._settled.form is ChartForm.LINE and by is not Step.SESSION and indicator.mixes:
             points = self._finished(points, by, fill=indicator is not Indicator.INTENSITY)
-        return _with_changes([points[day] for day in sorted(points)])
+        return with_changes([points[day] for day in sorted(points)])
 
     def _finished(self, points: dict[date, Point], by: Step, *, fill: bool) -> dict[date, Point]:
         """Without the week that has just started, which would look like a fall. A week off is a 0,
@@ -376,6 +369,18 @@ class Drawing:
 
 def monday_of(day: date) -> date:
     return day - timedelta(days=day.weekday())
+
+
+def start_of(period: Period, today: date, first_on: date | None, *, by_month: bool) -> date:
+    """Always on a Monday, or on the first day of a month, so that the first point is whole.
+
+    `first_on` is the first day with something to show, where a chart of everything starts.
+    """
+    if period.weeks is None and first_on is not None:
+        start = first_on
+    else:
+        start = monday_of(today) - ((period.weeks or 4) - 1) * WEEK
+    return start.replace(day=1) if by_month else monday_of(start)
 
 
 def estimated_strength(each: LoggedSet) -> float:
@@ -447,7 +452,8 @@ def _heaviest_method(lifts: Iterable[Lift]) -> LiftMethod:
     return max((method for method in LiftMethod if method in done), key=load)
 
 
-def _with_changes(points: Sequence[Point]) -> tuple[Point, ...]:
+def with_changes[Each: Point](points: Sequence[Each]) -> tuple[Each, ...]:
+    """From the oldest to the newest, each with its change since the first one that is not 0."""
     first = next((point.value for point in points if point.value), None)
     if first is None:
         return tuple(points)
@@ -455,7 +461,7 @@ def _with_changes(points: Sequence[Point]) -> tuple[Point, ...]:
     for point in points:
         started = started or bool(point.value)
         change = (point.value / first - 1) * 100 if started else None
-        changed.append(Point(point.day, point.value, point.best, change))
+        changed.append(replace(point, change=change))
     return tuple(changed)
 
 

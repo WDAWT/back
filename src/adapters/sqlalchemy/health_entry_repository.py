@@ -36,6 +36,14 @@ class SqlAlchemyHealthEntryRepository(
         )
         return Page([self._to_entity(row) for row in rows], total.scalar_one())
 
+    async def of_owner(self, owner_id: UUID) -> list[HealthEntry]:
+        rows = await self._session.scalars(
+            select(HealthEntryRow)
+            .where(HealthEntryRow.owner_id == owner_id)
+            .order_by(HealthEntryRow.starts_on, HealthEntryRow.period)
+        )
+        return [self._to_entity(row) for row in rows]
+
     async def starting_on(
         self, owner_id: UUID, period: HealthPeriod, days: Collection[date]
     ) -> list[HealthEntry]:
@@ -54,6 +62,7 @@ class SqlAlchemyHealthEntryRepository(
             owner_id=entity.owner_id,
             period=entity.period,
             starts_on=entity.starts_on,
+            weight_kg=entity.weight_kg,
             sleep_minutes=entity.sleep_minutes,
             sleep_quality=entity.sleep_quality,
             digestion_quality=entity.digestion_quality,
@@ -73,6 +82,7 @@ class SqlAlchemyHealthEntryRepository(
             owner_id=row.owner_id,
             period=HealthPeriod(row.period),
             starts_on=row.starts_on,
+            weight_kg=row.weight_kg,
             sleep_minutes=row.sleep_minutes,
             sleep_quality=row.sleep_quality,
             digestion_quality=row.digestion_quality,

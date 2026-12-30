@@ -7,6 +7,7 @@ from collections.abc import Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
+from itertools import islice
 
 from src.domain.model.restock import Restock
 from src.domain.model.supplement import Dose
@@ -32,43 +33,49 @@ class Stock:
 def estimate_stock(doses: Sequence[Dose], restocks: Iterable[Restock], today: date) -> Stock | None:
     """`None` without any restock. The doses go from the oldest to the current one.
 
-    A day takes a seventh of what a week takes. Everything is therefore counted in sevenths of the
-    unit, which are exact, and divided only once at the end.
+    A day takes something only when it is one of the days of its dose.
     """
     purchases = sorted(restocks, key=lambda restock: restock.purchased_on)
     if not purchases:
         return None
-    sevenths = Decimal(0)
+    left = Decimal(0)
     day = purchases[0].purchased_on
     for purchase in purchases:
-        sevenths = _left(sevenths, doses, day, purchase.purchased_on) + purchase.quantity * 7
+        left = _left(left, doses, day, purchase.purchased_on) + purchase.quantity
         day = purchase.purchased_on
-    return Stock(
-        left=round(_left(sevenths, doses, day, today) / 7, 3),
-        runs_out_on=_run_out_date(sevenths, doses, day),
-    )
+    return Stock(left=_left(left, doses, day, today), runs_out_on=_run_out_date(left, doses, day))
 
 
-def _left(sevenths: Decimal, doses: Sequence[Dose], start: date, end: date) -> Decimal:
+def _left(left: Decimal, doses: Sequence[Dose], start: date, end: date) -> Decimal:
     """What is left of the stock of `start` when the day `end` begins."""
-    for dose, days in _periods(doses, start, end):
-        sevenths = max(sevenths - days * dose.per_week, Decimal(0))
-    return sevenths
+    for dose, since, days in _periods(doses, start, end):
+        left = max(left - _days_taken(dose, since, days) * dose.per_day, Decimal(0))
+    return left
 
 
-def _run_out_date(sevenths: Decimal, doses: Sequence[Dose], start: date) -> date:
+def _run_out_date(left: Decimal, doses: Sequence[Dose], start: date) -> date:
     """The last date that exists, if the stock covers even more."""
-    for dose, days in _periods(doses, start, date.max):
-        covered = sevenths // dose.per_week
-        if covered < days:
-            return start + timedelta(days=int(covered))
-        sevenths -= days * dose.per_week
-        start += timedelta(days=days)
+    for dose, since, days in _periods(doses, start, date.max):
+        covered = int(left // dose.per_day)
+        taken = _days_taken(dose, since, days)
+        if covered < taken:
+            # Whole weeks first: a stock can last for centuries.
+            weeks, more = divmod(covered, len(dose.weekdays))
+            following = (since + timedelta(weeks=weeks, days=n) for n in range(7))
+            return next(islice(filter(dose.is_taken_on, following), more, None))
+        left -= taken * dose.per_day
     return date.max
 
 
-def _periods(doses: Sequence[Dose], start: date, end: date) -> Iterator[tuple[Dose, int]]:
-    """The doses from `start` to the day before `end`, each with its number of days.
+def _days_taken(dose: Dose, start: date, days: int) -> int:
+    """How many of these days the dose is taken on."""
+    weeks, more = divmod(days, 7)
+    rest = sum(dose.is_taken_on(start + timedelta(days=n)) for n in range(more))
+    return weeks * len(dose.weekdays) + rest
+
+
+def _periods(doses: Sequence[Dose], start: date, end: date) -> Iterator[tuple[Dose, date, int]]:
+    """The doses from `start` to the day before `end`, each with its first day and how many it has.
 
     The oldest one also applies to the days before it.
     """
@@ -76,5 +83,5 @@ def _periods(doses: Sequence[Dose], start: date, end: date) -> Iterator[tuple[Do
     for dose, change in zip(doses, [*changes, end], strict=True):
         until = min(change, end)
         if start < until:
-            yield dose, (until - start).days
+            yield dose, start, (until - start).days
             start = until

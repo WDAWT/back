@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 from typing import Self
 from uuid import UUID
 
@@ -9,6 +10,9 @@ from src.domain.model.page import Page
 from src.entrypoints.api.schemas.base import RequestBody
 
 STARTS_ON = "The day, or the Monday of the week"
+WEIGHT_KG = (
+    "In kilograms. More than 0 and at most 500, with at most 3 decimals. For a week, its average"
+)
 SLEEP_MINUTES = "Time slept, from 0 to 1440. For a week, the average of a night"
 SLEEP_QUALITY = "From 0, poor, to 10, excellent"
 DIGESTION_QUALITY = "From 0, poor, to 10, excellent"
@@ -26,6 +30,7 @@ class CreateHealthEntryRequest(RequestBody):
             "example": {
                 "period": "day",
                 "starts_on": "2026-12-24",
+                "weight_kg": 72.4,
                 "sleep_minutes": 440,
                 "sleep_quality": 7,
                 "stress_level": 3,
@@ -37,6 +42,7 @@ class CreateHealthEntryRequest(RequestBody):
 
     period: HealthPeriod = Field(description="The one of your `health_frequency`")
     starts_on: date = Field(description=STARTS_ON)
+    weight_kg: Decimal | None = Field(default=None, description=WEIGHT_KG)
     sleep_minutes: int | None = Field(default=None, description=SLEEP_MINUTES)
     sleep_quality: int | None = Field(default=None, description=SLEEP_QUALITY)
     digestion_quality: int | None = Field(default=None, description=DIGESTION_QUALITY)
@@ -53,6 +59,7 @@ class EditHealthEntryRequest(RequestBody):
 
     model_config = ConfigDict(json_schema_extra={"example": {"sleep_quality": 8}})
 
+    weight_kg: Decimal | MISSING | None = Field(default=MISSING, description=WEIGHT_KG)
     sleep_minutes: int | MISSING | None = Field(default=MISSING, description=SLEEP_MINUTES)
     sleep_quality: int | MISSING | None = Field(default=MISSING, description=SLEEP_QUALITY)
     digestion_quality: int | MISSING | None = Field(default=MISSING, description=DIGESTION_QUALITY)
@@ -73,6 +80,7 @@ class HealthEntryResponse(BaseModel):
     owner_id: UUID
     period: HealthPeriod
     starts_on: date = Field(description=STARTS_ON)
+    weight_kg: float | None = Field(description=WEIGHT_KG)
     sleep_minutes: int | None = Field(description=SLEEP_MINUTES)
     sleep_quality: int | None = Field(description=SLEEP_QUALITY)
     digestion_quality: int | None = Field(description=DIGESTION_QUALITY)
@@ -90,6 +98,7 @@ class HealthEntryResponse(BaseModel):
             owner_id=entry.owner_id,
             period=entry.period,
             starts_on=entry.starts_on,
+            weight_kg=None if entry.weight_kg is None else float(entry.weight_kg),
             sleep_minutes=entry.sleep_minutes,
             sleep_quality=entry.sleep_quality,
             digestion_quality=entry.digestion_quality,

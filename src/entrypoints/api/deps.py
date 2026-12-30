@@ -7,6 +7,7 @@ from fastapi.security import OAuth2PasswordBearer
 
 from src.container import Container
 from src.domain.exceptions import ForbiddenError, InvalidAccessTokenError
+from src.domain.model.chart import Period
 from src.domain.model.user import Role, User
 
 access_token = OAuth2PasswordBearer(
@@ -44,6 +45,9 @@ async def get_admin(user: CurrentUser) -> User:
 
 Admin = Annotated[User, Depends(get_admin)]
 
+PagePeriod = Annotated[
+    Period, Query(description="That of the page, for the charts that have none of their own")
+]
 Limit = Annotated[int, Query(ge=1, le=100, description="Number of items to return")]
 # PostgreSQL refuses the numbers it cannot store: without a maximum, they would be an error 500.
 Offset = Annotated[int, Query(ge=0, le=1_000_000, description="Number of items to skip")]

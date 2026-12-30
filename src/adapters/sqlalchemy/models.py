@@ -153,6 +153,9 @@ class SupplementRow(Base):
     )
 
 
+_WEEK = "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"
+
+
 class DoseRow(Base):
     __tablename__ = "doses"
 
@@ -162,11 +165,22 @@ class DoseRow(Base):
     starts_on: Mapped[date] = mapped_column(primary_key=True)
     dose_amount: Mapped[Decimal]
     intakes_per_day: Mapped[int]
+    # In the order of the week. The default serves the previous version, like those of `UserRow`.
+    weekdays: Mapped[list[str]] = mapped_column(
+        ARRAY(String(10)), server_default=f"{{{','.join(_WEEK)}}}"
+    )
+    # How many they are, for v0.7, which reads and writes it during the deployment. When the two do
+    # not agree, v0.7 wrote the dose. The next version removes it.
     days_per_week: Mapped[int]
 
     __table_args__ = (
         CheckConstraint("dose_amount > 0", name="dose_amount_positive"),
         CheckConstraint("intakes_per_day >= 1", name="intakes_per_day_positive"),
+        CheckConstraint(
+            "cardinality(weekdays) BETWEEN 1 AND 7"
+            f" AND weekdays <@ ARRAY[{', '.join(f"'{day}'" for day in _WEEK)}]::varchar[]",
+            name="weekdays",
+        ),
         CheckConstraint("days_per_week BETWEEN 1 AND 7", name="days_per_week_range"),
     )
 
@@ -606,6 +620,26 @@ class ChartExerciseRow(Base):
     __mapper_args__ = MAY_BE_GONE
 
 
+class HealthChartRow(Base):
+    """What a chart of the health entries shows. Its numbers are never stored either."""
+
+    __tablename__ = "health_charts"
+
+    id: Mapped[UUID] = mapped_column(primary_key=True)
+    owner_id: Mapped[UUID] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    position: Mapped[int]
+    # Without it, the front end writes one from the settings.
+    name: Mapped[str | None] = mapped_column(String(100))
+    settings: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime]
+    updated_at: Mapped[datetime]
+
+    __table_args__ = (
+        CheckConstraint("position >= 1", name="position_positive"),
+        CheckConstraint("name <> ''", name="name_not_empty"),
+    )
+
+
 class DietDayRow(Base):
     __tablename__ = "diet_days"
 
@@ -741,6 +775,7 @@ class HealthEntryRow(Base):
     period: Mapped[str] = mapped_column(String(20))
     # The day, or the Monday of the week.
     starts_on: Mapped[date]
+    weight_kg: Mapped[Decimal | None]
     sleep_minutes: Mapped[int | None]
     sleep_quality: Mapped[int | None]
     digestion_quality: Mapped[int | None]
@@ -760,6 +795,7 @@ class HealthEntryRow(Base):
         CheckConstraint(
             "period = 'day' OR EXTRACT(isodow FROM starts_on) = 1", name="week_starts_on_monday"
         ),
+        CheckConstraint("weight_kg > 0 AND weight_kg <= 500", name="weight_kg"),
         CheckConstraint("sleep_minutes BETWEEN 0 AND 1440", name="sleep_minutes"),
         # Both functions ignore the scores that are not given.
         CheckConstraint(
@@ -769,6 +805,7 @@ class HealthEntryRow(Base):
         CheckConstraint("soreness_areas IS NULL OR has_soreness IS TRUE", name="soreness_areas"),
         CheckConstraint("soreness_areas <> '' AND notes <> ''", name="texts_not_empty"),
         CheckConstraint(
-            f"num_nonnulls(sleep_minutes, {_SCORES}, has_soreness, notes) >= 1", name="not_empty"
+            f"num_nonnulls(weight_kg, sleep_minutes, {_SCORES}, has_soreness, notes) >= 1",
+            name="not_empty",
         ),
     )

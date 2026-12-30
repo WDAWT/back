@@ -49,7 +49,7 @@ def a_supplement(owner: User, name: str = "Magnésium") -> Supplement:
         owner_id=owner.id,
         name=name,
         dose_unit=DoseUnit.CAPSULE,
-        doses=(Dose(CREATED.date(), Decimal(1), intakes_per_day=1, days_per_week=7),),
+        doses=(Dose(CREATED.date(), Decimal(1), intakes_per_day=1),),
         created_at=CREATED,
         updated_at=CREATED,
     )

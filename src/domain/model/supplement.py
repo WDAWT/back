@@ -14,7 +14,32 @@ from src.domain.model.quantity import MAX_QUANTITY, is_storable
 from src.domain.model.text import clean_name, clean_text
 
 MAX_INTAKES_PER_DAY = 100
-EVERY_DAY = 7
+
+
+class Weekday(StrEnum):
+    """In the order of the week."""
+
+    MONDAY = "monday"
+    TUESDAY = "tuesday"
+    WEDNESDAY = "wednesday"
+    THURSDAY = "thursday"
+    FRIDAY = "friday"
+    SATURDAY = "saturday"
+    SUNDAY = "sunday"
+
+
+# In the order of the numbers of `date.weekday`.
+EVERY_DAY = tuple(Weekday)
+
+
+def usual_weekdays(days_per_week: int) -> tuple[Weekday, ...]:
+    """The first ones of the week, for a dose that only says how many they are.
+
+    v0.7 did not ask which ones, and its site already drew these.
+    """
+    if not 1 <= days_per_week <= len(EVERY_DAY):
+        raise InvalidDoseError(f"The number of days per week must be from 1 to {len(EVERY_DAY)}.")
+    return EVERY_DAY[:days_per_week]
 
 
 class DoseUnit(StrEnum):
@@ -41,11 +66,30 @@ class Dose:
     starts_on: date
     amount: Decimal
     intakes_per_day: int
-    days_per_week: int
+    # The days it is taken. Nothing is taken on the others.
+    weekdays: tuple[Weekday, ...] = EVERY_DAY
 
     @property
-    def per_week(self) -> Decimal:
-        return self.amount * self.intakes_per_day * self.days_per_week
+    def per_day(self) -> Decimal:
+        """On a day it is taken."""
+        return self.amount * self.intakes_per_day
+
+    def is_taken_on(self, day: date) -> bool:
+        return EVERY_DAY[day.weekday()] in self.weekdays
+
+    def cleaned(self) -> Dose:
+        """Checks the rules, and puts the days in order, each one once."""
+        if not is_storable(self.amount):
+            raise InvalidDoseError(
+                f"The dose must be more than 0 and at most {MAX_QUANTITY}, with 3 decimals at most."
+            )
+        if not 1 <= self.intakes_per_day <= MAX_INTAKES_PER_DAY:
+            raise InvalidDoseError(
+                f"The number of intakes per day must be from 1 to {MAX_INTAKES_PER_DAY}."
+            )
+        if not self.weekdays:
+            raise InvalidDoseError("Choose at least one day of the week.")
+        return replace(self, weekdays=tuple(day for day in Weekday if day in self.weekdays))
 
 
 class SupplementChanges(TypedDict, total=False):
@@ -59,7 +103,7 @@ class SupplementChanges(TypedDict, total=False):
     dose_amount: Decimal
     dose_unit: DoseUnit
     intakes_per_day: int
-    days_per_week: int
+    weekdays: tuple[Weekday, ...]
     timing: str | None
     nutrition: Nutrition | None
 
@@ -93,12 +137,12 @@ class Supplement:
 
     def cleaned(self) -> Supplement:
         """Ready to be saved: tidies the texts and checks the rules."""
-        _check_dose(self.dose)
         if self.nutrition is not None:
             self.nutrition.check(for_100=self.dose_unit.is_measured)
         return replace(
             self,
             name=clean_name(self.name),
+            doses=(*self.doses[:-1], self.dose.cleaned()),
             description=clean_text("description", self.description, 2000),
             purchase_url=_clean_url(self.purchase_url),
             affiliate_code=clean_text("affiliate code", self.affiliate_code, 100),
@@ -112,8 +156,8 @@ class Supplement:
             starts_on=today,
             amount=changes.get("dose_amount", self.dose.amount),
             intakes_per_day=changes.get("intakes_per_day", self.dose.intakes_per_day),
-            days_per_week=changes.get("days_per_week", self.dose.days_per_week),
-        )
+            weekdays=changes.get("weekdays", self.dose.weekdays),
+        ).cleaned()
         return replace(
             self,
             name=changes.get("name", self.name),
@@ -141,19 +185,6 @@ class Supplement:
 def brought_by(nutrition: Nutrition, unit: DoseUnit, quantity: Decimal) -> Nutrition:
     """What a quantity of a supplement brings, from its nutrition and its unit."""
     return nutrition.times(quantity / HUNDRED if unit.is_measured else quantity)
-
-
-def _check_dose(dose: Dose) -> None:
-    if not is_storable(dose.amount):
-        raise InvalidDoseError(
-            f"The dose must be more than 0 and at most {MAX_QUANTITY}, with 3 decimals at most."
-        )
-    if not 1 <= dose.intakes_per_day <= MAX_INTAKES_PER_DAY:
-        raise InvalidDoseError(
-            f"The number of intakes per day must be from 1 to {MAX_INTAKES_PER_DAY}."
-        )
-    if not 1 <= dose.days_per_week <= EVERY_DAY:
-        raise InvalidDoseError(f"The number of days per week must be from 1 to {EVERY_DAY}.")
 
 
 def _clean_url(value: str | None) -> str | None:

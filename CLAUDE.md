@@ -2,7 +2,7 @@
 
 Backend of WDAWT, a site to share and track food supplements, meals, workouts, training progress, days and how members feel. The name is a joke: in the code, the word is always `supplement`, never `drug`.
 
-At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.7`).
+At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.8`).
 
 ## Who does what
 
@@ -99,6 +99,7 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - Ideas and bugs take no comments and no replies. An admin only explains why one is declined.
 - Once an admin takes up a post, its author can neither edit nor delete it: the trace of what was asked would be lost.
 - Dose changes keep their history, so that the run-out date counts each period with its own dose.
+- A dose says which days of the week it is taken, not how many. The stock only goes down on these days.
 - A supplement in a meal counts in its totals when it has a nutrition, but never changes the stock, which follows the dose.
 - Deleting a food, a supplement or a meal removes it from where it was used. The front end warns first.
 - A diet day is a model without a date, not a diary of what was eaten.
@@ -116,8 +117,9 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - The health entries are shared by default, without a question before the first one. The form says who reads them, with a link to the setting.
 - The sharing of the health entries is one setting for the whole history, never a choice for each entry. Only members read them, not visitors.
 - An admin has no right on the health entries of the others: they cannot change or delete them, nor read those that are private.
+- The health charts are for their owner only, even when the entries are shared.
 - The restock e-mails do not replace the reminders: the notification keeps its week, and the e-mail has its own threshold, one for all the supplements of a user, from 8 to 365 days.
 - A supplement causes one e-mail when it reaches the threshold, never one each day. A purchase that leaves it below causes no other one: only the calendar moves.
 - The calendars only go through a file in the iCalendar format, for Apple Calendar and Outlook. The maintainer refuses any API of a calendar, any connected account and any paid service.
 - The event of the calendar never says how much is left: this belongs to the e-mail.
-- v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0 and the corrections that follow it are each delivered in a single pull request per repository, at the request of the maintainer.
+- v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, the corrections that follow it and v0.8.0 are each delivered in a single pull request per repository, at the request of the maintainer.
