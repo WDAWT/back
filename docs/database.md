@@ -74,6 +74,7 @@ erDiagram
         varchar name
         varchar description "optional"
         varchar image_key "optional"
+        varchar default_image "optional"
         varchar purchase_url "optional"
         varchar affiliate_code "optional"
         varchar strength "optional"
@@ -368,7 +369,8 @@ A revoked token is refused, and its row stays until it expires. Expired rows are
 | `owner_id` | `uuid` | references `users`, index | Who takes it, and who can change it |
 | `name` | `varchar(100)` | not empty | Name of the product |
 | `description` | `varchar(2000)` | optional | Free text about the product |
-| `image_key` | `varchar(255)` | optional | Key of the picture in the storage |
+| `image_key` | `varchar(255)` | optional | Key of the photo of its owner in the storage |
+| `default_image` | `varchar(50)` | optional | `id` of the image its owner chose among [those of the site](architecture.md#default-images). `image_key` wins over it. When both are empty, the name finds an image, which is not stored. No constraint on its value: the catalogue is in the code, and an unknown one counts as empty. |
 | `purchase_url` | `varchar(2048)` | optional, starts with `http://` or `https://` | Where to buy it. Shown to everyone, so a `javascript:` link would be a security flaw. |
 | `affiliate_code` | `varchar(100)` | optional | Code to give when buying it |
 | `strength` | `varchar(100)` | optional | Description such as "400 mg per capsule", used in no calculation |
@@ -390,7 +392,7 @@ The history of the doses of a supplement. Changing the dose adds a row, so that 
 | `dose_amount` | `numeric(10,3)` | greater than 0 | Quantity per intake, in `dose_unit` |
 | `intakes_per_day` | `smallint` | at least 1 | Number of intakes on a day it is taken. The API refuses more than 100. |
 | `weekdays` | `varchar(10)[]` | from 1 to 7 of `monday` … `sunday` | The days it is taken, in the order of the week. Every day if the user does not say |
-| `days_per_week` | `smallint` | from 1 to 7 | How many they are. v0.7 still reads and writes it while v0.8 is being deployed, so v0.9 can remove it. |
+| `days_per_week` | `smallint` | from 1 to 7 | How many they are. v0.7 still reads and writes it while v0.8 is being deployed, so a later version can remove it. |
 
 - The current dose is the latest one. It is the only one the API shows.
 - A supplement always has at least one dose, created with it. The first one also applies to the days before it, for a purchase made earlier.

@@ -9,6 +9,7 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 from src.domain.exceptions import InvalidDoseError, InvalidPurchaseUrlError
+from src.domain.model.default_image import DEFAULT_IMAGES, check_default_image
 from src.domain.model.nutrition import HUNDRED, Nutrition
 from src.domain.model.quantity import MAX_QUANTITY, is_storable
 from src.domain.model.text import clean_name, clean_text
@@ -92,6 +93,16 @@ class Dose:
         return replace(self, weekdays=tuple(day for day in Weekday if day in self.weekdays))
 
 
+class ImageSource(StrEnum):
+    """Where the image of a supplement comes from."""
+
+    PHOTO = "photo"
+    # Chosen by the owner among the default images.
+    CHOSEN = "chosen"
+    # Found from the name.
+    AUTOMATIC = "automatic"
+
+
 class SupplementChanges(TypedDict, total=False):
     """What the owner edits. A missing field stays as it is, and `None` clears it."""
 
@@ -106,6 +117,8 @@ class SupplementChanges(TypedDict, total=False):
     weekdays: tuple[Weekday, ...]
     timing: str | None
     nutrition: Nutrition | None
+    # `None` goes back to the automatic image, unless there is a photo.
+    default_image: str | None
 
 
 @dataclass(frozen=True)
@@ -119,7 +132,10 @@ class Supplement:
     created_at: datetime
     updated_at: datetime
     description: str | None = None
+    # The photo of the owner. It wins over the default image.
     image_key: str | None = None
+    # The `id` of the one the owner chose. Without any, the name finds one.
+    default_image: str | None = None
     purchase_url: str | None = None
     affiliate_code: str | None = None
     # Such as "400 mg per capsule". Used in no calculation.
@@ -134,6 +150,13 @@ class Supplement:
     def dose(self) -> Dose:
         """The current dose. The previous ones tell what was taken on the days already past."""
         return self.doses[-1]
+
+    @property
+    def image_source(self) -> ImageSource:
+        if self.image_key is not None:
+            return ImageSource.PHOTO
+        # An older version of the API may not know the image that was chosen with a newer one.
+        return ImageSource.CHOSEN if self.default_image in DEFAULT_IMAGES else ImageSource.AUTOMATIC
 
     def cleaned(self) -> Supplement:
         """Ready to be saved: tidies the texts and checks the rules."""
@@ -152,6 +175,8 @@ class Supplement:
 
     def edited(self, changes: SupplementChanges, today: date) -> Supplement:
         unit = changes.get("dose_unit", self.dose_unit)
+        chosen = changes.get("default_image")
+        check_default_image(chosen)
         dose = Dose(
             starts_on=today,
             amount=changes.get("dose_amount", self.dose.amount),
@@ -168,6 +193,9 @@ class Supplement:
             dose_unit=unit,
             doses=self._doses_with(dose, unit),
             timing=changes.get("timing", self.timing),
+            default_image=changes.get("default_image", self.default_image),
+            # Choosing a default image takes the place of the photo.
+            image_key=self.image_key if chosen is None else None,
             # The former values were for the old unit.
             nutrition=changes.get("nutrition", self.nutrition if unit == self.dose_unit else None),
         ).cleaned()

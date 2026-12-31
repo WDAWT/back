@@ -385,6 +385,27 @@ A route receives an image as the raw body of the request, with the helper of `sr
 
 The storage adapter only uses standard S3 calls, so changing server only takes other environment variables.
 
+### Default images
+
+A supplement always has an image. `ImageService.url_for` gives its address, and every answer that shows a supplement goes through it, meals and days included:
+
+1. the photo of its owner (`image_key`), in the storage;
+2. else the default image they chose (`default_image`);
+3. else the automatic one, found from the name, or from the unit when no name matches.
+
+`image_source` says which one it is. A photo and a choice take the place of each other, and removing either goes back to the automatic image.
+
+**They are part of the code, not of the storage.** The catalogue is `src/domain/model/default_image.py`, and the WebP files are in `src/adapters/default_images/files`. They travel in the image of the API, which serves them at `GET /api/v1/default-images/<id>-<hash>.webp`. There is nothing to import after a deployment, nothing to find twice, and an older version comes back with its own images. The hash comes from the content, so browsers keep an image for a year and still see a corrected one at once. `image_key` never holds one of them: replacing a photo deletes the former key, which would delete it for everyone.
+
+**The automatic image is never stored.** `automatic_image` computes it at each read, so it follows the name, and a new image in the catalogue also reaches the supplements that exist. The rules:
+
+- Accents, capitals, punctuation and plurals do not matter, nor do spaces between letters and digits: `Oméga3` is `omega` then `3`.
+- The most precise text wins: `Super Whey Masse` finds "whey" and "whey masse", so the second one. Between two that have nothing in common, the first one named wins: `Magnésium + B6` gets magnesium.
+- One typing mistake is forgiven from 5 letters on, and two from 10 on, unless the catalogue knows the word as it is typed: "caféine" and "caséine" differ by one letter. The first letter must be right.
+- A letter or a number only counts right after the word before it, so `B1` never finds `B12`.
+
+To add an image, follow [`tools/default-images/README.md`](../tools/default-images/README.md). The `id` of an image is saved with the supplements whose owner chose it: never change it. If one is removed, these supplements go back to the automatic image.
+
 ## Tests
 
 - `tests/unit`: domain rules and edge cases, with the in-memory implementations of `tests/fakes`. No network, no database.

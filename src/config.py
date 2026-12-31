@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     database_url: SecretStr
     jwt_secret: SecretStr = Field(min_length=32)
 
+    # The address browsers use for this API, where the default images are.
+    api_public_url: AnyHttpUrl
+
     s3_endpoint_url: AnyHttpUrl
     s3_public_url: AnyHttpUrl
     s3_region: str = "us-east-1"
@@ -56,10 +59,10 @@ class Settings(BaseSettings):
             raise ValueError("must start with postgresql+asyncpg://")
         return value
 
-    @field_validator("site_url")
+    @field_validator("site_url", "api_public_url")
     @classmethod
     def refuse_more_than_an_address(cls, value: AnyHttpUrl) -> AnyHttpUrl:
-        # The path and the token of each link come right after it.
+        # What comes right after it: the path and the token of a link, or the name of an image.
         if value.username or value.password or value.query is not None or "#" in str(value):
             raise ValueError("must be a plain address, such as https://example.com")
         return value

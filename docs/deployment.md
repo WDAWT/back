@@ -64,6 +64,7 @@ The API checks them when it starts. If one is missing or invalid, it stops and n
 | `CORS_ORIGINS` | | Origins of the front end, separated by commas: `https://app.example.com` |
 | `DATABASE_URL` | yes | `postgresql+asyncpg://user:password@host:5432/database`. Percent-encode the special characters of the password. |
 | `JWT_SECRET` | yes | At least 32 characters: `openssl rand -hex 32`. Use a different one for `dev` and `prod`. |
+| `API_PUBLIC_URL` | | Address browsers use to reach the API, where it serves the default images: `https://api.example.com`. New in v0.9: set it before deploying, the previous version ignores it. |
 | `S3_ENDPOINT_URL` | | Address the API uses to reach the storage |
 | `S3_PUBLIC_URL` | | Address browsers use to load the images. The API adds `/<bucket>/<key>`. |
 | `S3_REGION` | | `us-east-1` by default |
@@ -202,6 +203,11 @@ Argo CD deploys the waves in order and waits until each one is healthy, so one A
 Put nothing after the API, neither a later wave nor a `PostSync` hook: Argo CD would wait until the API is healthy, and a broken version would block the deployment of its fix.
 
 To go back to an older image after a migration, first run `alembic downgrade <revision>` with the newer image, where `<revision>` is the last one the older image knows. Otherwise its job stops with `Can't locate revision`. Read the migration before: undoing it can delete data.
+
+To go back from v0.9 to v0.8, there are two ways:
+
+- **Keep the default images that were chosen**: deploy the older API without its migration job. It works on the newer schema, which only adds to its own. While it runs, a supplement without a photo has no image. The choices are back with v0.9.
+- **Undo the schema**: `alembic downgrade 9c52b7e1f4d6`, with the v0.9 image. This forgets the default images that were chosen. The photos stay.
 
 To go back from v0.8 to v0.7.2, there are two ways:
 

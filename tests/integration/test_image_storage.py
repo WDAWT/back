@@ -12,6 +12,7 @@ from src.container import Container
 from src.domain.model.image import ImageSlot, supplement_prefix
 from src.domain.ports.image_storage import ImageStorage
 from src.domain.services.images import ImageService
+from tests.fakes.images import FakeDefaultImages
 from tests.integration.helpers import is_gone
 
 
@@ -101,7 +102,7 @@ async def test_a_photo_is_published_without_its_position_then_replaced(
     exif.get_ifd(ExifTags.IFD.GPSInfo)[ExifTags.GPS.GPSLatitude] = (48.0, 51.0, 24.0)
     photo = io.BytesIO()
     Image.new("RGB", (3000, 2000), "red").save(photo, "JPEG", exif=exif)
-    images = ImageService(storage, PillowImageConverter())
+    images = ImageService(storage, PillowImageConverter(), FakeDefaultImages())
     slot = ImageSlot.avatar(uuid4())
     saved: list[str] = []
 
