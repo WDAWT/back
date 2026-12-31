@@ -80,6 +80,7 @@ def to_meal(row: MealRow) -> Meal:
                 supplement_id=each.supplement_id,
                 name=each.supplement.name,
                 image_key=each.supplement.image_key,
+                default_image=each.supplement.default_image,
                 dose_unit=DoseUnit(each.supplement.dose_unit),
                 unit_nutrition=nutrition_of(each.supplement),
                 quantity=each.quantity,

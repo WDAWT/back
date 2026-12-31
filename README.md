@@ -75,6 +75,7 @@ Every variable is described in [`.env.example`](.env.example) and validated at s
 - [Architecture](docs/architecture.md)
 - [Database](docs/database.md): tables, constraints, run-out date, restock e-mails and nutrition
 - [Deployment](docs/deployment.md): everything needed to write the manifests
+- [Default images](tools/default-images/README.md) of the supplements: how to add or draw one
 - [GitHub settings](docs/github-settings.md) the delivery relies on
 - [Working rules](CLAUDE.md), for contributors and coding agents
 

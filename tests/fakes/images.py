@@ -1,5 +1,6 @@
 """In-memory replacements for the storage and the conversion of images."""
 
+from src.domain.ports.default_image_files import DefaultImageFiles
 from src.domain.ports.image_converter import ImageConverter
 from src.domain.ports.image_storage import ImageStorage
 
@@ -26,3 +27,11 @@ class FakeImageConverter(ImageConverter):
 
     async def to_webp(self, content: bytes, max_side: int) -> bytes:
         return b"%s, %d px" % (content, max_side)
+
+
+class FakeDefaultImages(DefaultImageFiles):
+    def public_url(self, image_id: str) -> str:
+        return f"https://api.test/{image_id}.webp"
+
+    def read(self, file_name: str) -> bytes | None:
+        return file_name.encode()

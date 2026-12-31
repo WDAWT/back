@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from src.adapters.default_images.packaged_images import PackagedDefaultImages
 from src.adapters.pillow.image_converter import PillowImageConverter
 from src.adapters.s3.image_storage import S3ImageStorage
 from src.adapters.security.password_hasher import Argon2PasswordHasher
@@ -11,6 +12,7 @@ from src.adapters.sqlalchemy.database import Database
 from src.adapters.system_clock import SystemClock
 from src.config import Settings
 from src.domain.ports.clock import Clock
+from src.domain.ports.default_image_files import DefaultImageFiles
 from src.domain.ports.image_storage import ImageStorage
 from src.domain.services.auth import AuthService
 from src.domain.services.charts import ChartService
@@ -33,6 +35,9 @@ from src.domain.services.users import UserService
 from src.domain.services.workout_logs import WorkoutLogService
 from src.domain.services.workouts import WorkoutService
 
+# Where the API serves them: see src/entrypoints/api/routers/default_images.py.
+DEFAULT_IMAGES_PATH = "/api/v1/default-images"
+
 
 @dataclass(frozen=True)
 class Container:
@@ -41,6 +46,7 @@ class Container:
     auth: AuthService
     email_links: EmailLinkService
     image_storage: ImageStorage
+    default_images: DefaultImageFiles
     images: ImageService
     users: UserService
     supplements: SupplementService
@@ -66,7 +72,10 @@ def build_container(settings: Settings) -> Container:
     """Opens no connection: the API starts even when its services are not ready."""
     database = Database(settings.database_url.get_secret_value())
     image_storage = build_image_storage(settings)
-    images = ImageService(image_storage, PillowImageConverter())
+    default_images = PackagedDefaultImages(
+        f"{str(settings.api_public_url).rstrip('/')}{DEFAULT_IMAGES_PATH}"
+    )
+    images = ImageService(image_storage, PillowImageConverter(), default_images)
     clock = SystemClock()
     passwords = Argon2PasswordHasher()
     tokens = JwtTokenProvider(settings.jwt_secret.get_secret_value())
@@ -93,6 +102,7 @@ def build_container(settings: Settings) -> Container:
             site_url=str(settings.site_url),
         ),
         image_storage=image_storage,
+        default_images=default_images,
         images=images,
         users=UserService(database.unit_of_work, images, clock),
         supplements=SupplementService(database.unit_of_work, images, clock),

@@ -79,7 +79,7 @@ class SupplementOfMeal(BaseModel):
 
     id: UUID
     name: str
-    image_url: str | None
+    image_url: str
     dose_unit: DoseUnit
     nutrition: NutritionResponse | None = Field(
         description="For one `dose_unit`, or for 100 g or 100 ml"
@@ -98,7 +98,7 @@ class MealSupplementResponse(BaseModel):
             supplement=SupplementOfMeal(
                 id=taken.supplement_id,
                 name=taken.name,
-                image_url=images.url(taken.image_key),
+                image_url=images.url_for(taken),
                 dose_unit=taken.dose_unit,
                 nutrition=None if nutrition is None else NutritionResponse.of(nutrition),
             ),

@@ -22,6 +22,7 @@ from src.domain.model.supplement import (
     EVERY_DAY,
     Dose,
     DoseUnit,
+    ImageSource,
     Supplement,
     SupplementChanges,
     Weekday,
@@ -31,7 +32,7 @@ from src.domain.model.user import User
 from src.domain.services.images import ImageService
 from src.domain.services.supplements import SupplementService
 from tests.fakes.clock import FakeClock
-from tests.fakes.images import FakeImageConverter, InMemoryImageStorage
+from tests.fakes.images import FakeDefaultImages, FakeImageConverter, InMemoryImageStorage
 from tests.fakes.unit_of_work import InMemoryUnitOfWork
 from tests.unit.helpers import ADMIN, ALICE, BOB, RICE, a_meal
 
@@ -61,7 +62,9 @@ def storage() -> InMemoryImageStorage:
 def supplements(
     work: InMemoryUnitOfWork, storage: InMemoryImageStorage, clock: FakeClock
 ) -> SupplementService:
-    return SupplementService(lambda: work, ImageService(storage, FakeImageConverter()), clock)
+    return SupplementService(
+        lambda: work, ImageService(storage, FakeImageConverter(), FakeDefaultImages()), clock
+    )
 
 
 async def add_magnesium(supplements: SupplementService, owner: User = ALICE) -> Supplement:
@@ -494,6 +497,86 @@ async def test_replacing_then_removing_the_image(
 
     assert storage.images == {}
     assert (await supplements.get(magnesium.id)).image_key is None
+
+
+async def test_the_owner_goes_from_one_kind_of_image_to_another(
+    supplements: SupplementService, storage: InMemoryImageStorage
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    assert magnesium.image_source == ImageSource.AUTOMATIC
+
+    chosen = await supplements.update(ALICE, magnesium.id, default_image="zinc")
+    assert (chosen.image_source, chosen.default_image) == (ImageSource.CHOSEN, "zinc")
+
+    # A photo takes the place of what was chosen.
+    key = await supplements.replace_image(ALICE, magnesium.id, b"photo")
+    photo = await supplements.get(magnesium.id)
+    assert (photo.image_source, photo.default_image) == (ImageSource.PHOTO, None)
+
+    # Neither another change nor a choice taken back touches it.
+    for changes in (SupplementChanges(name="Mg"), SupplementChanges(default_image=None)):
+        assert (await supplements.update(ALICE, magnesium.id, **changes)).image_key == key
+    assert set(storage.images) == {key}
+
+    # A choice takes the place of the photo, which nobody can see any more.
+    chosen = await supplements.update(ALICE, magnesium.id, default_image="zinc")
+    assert (chosen.image_source, chosen.image_key) == (ImageSource.CHOSEN, None)
+    assert storage.images == {}
+
+    await supplements.delete_image(ALICE, magnesium.id)
+    assert (await supplements.get(magnesium.id)).image_source == ImageSource.AUTOMATIC
+
+
+async def test_the_photo_stays_when_a_choice_is_not_saved(
+    supplements: SupplementService,
+    work: InMemoryUnitOfWork,
+    storage: InMemoryImageStorage,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    key = await supplements.replace_image(ALICE, magnesium.id, b"photo")
+
+    async def fail() -> None:
+        raise ConnectionError("database unreachable")
+
+    monkeypatch.setattr(work, "commit", fail)
+    with pytest.raises(ConnectionError):
+        await supplements.update(ALICE, magnesium.id, default_image="zinc")
+
+    assert set(storage.images) == {key}
+
+
+async def test_a_default_image_that_does_not_exist_is_refused(
+    supplements: SupplementService, work: InMemoryUnitOfWork
+) -> None:
+    magnesium = await add_magnesium(supplements)
+
+    with pytest.raises(InvalidInputError):
+        await supplements.update(ALICE, magnesium.id, default_image="plutonium")
+    with pytest.raises(InvalidInputError):
+        await supplements.create(
+            ALICE,
+            name="Plutonium",
+            dose_amount=Decimal(1),
+            dose_unit=DoseUnit.CAPSULE,
+            intakes_per_day=1,
+            default_image="plutonium",
+        )
+
+    assert work.saved_supplements == {magnesium.id: magnesium}
+
+
+async def test_a_choice_that_left_the_catalogue_becomes_automatic_again(
+    supplements: SupplementService, work: InMemoryUnitOfWork
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    retired = replace(magnesium, default_image="retired")
+    work.saved_supplements[magnesium.id] = retired
+
+    # And it does not prevent anything else from being edited.
+    edited = await supplements.update(ALICE, magnesium.id, name="Mg")
+
+    assert (retired.image_source, edited.name) == (ImageSource.AUTOMATIC, "Mg")
 
 
 async def test_a_supplement_deleted_during_an_upload_leaves_no_image(

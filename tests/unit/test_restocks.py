@@ -21,7 +21,7 @@ from src.domain.services.images import ImageService
 from src.domain.services.restocks import RestockService
 from src.domain.services.supplements import SupplementService
 from tests.fakes.clock import FakeClock
-from tests.fakes.images import FakeImageConverter, InMemoryImageStorage
+from tests.fakes.images import FakeDefaultImages, FakeImageConverter, InMemoryImageStorage
 from tests.fakes.unit_of_work import InMemoryUnitOfWork
 from tests.unit.helpers import ADMIN, ALICE, BOB
 
@@ -42,7 +42,7 @@ def clock() -> FakeClock:
 
 @pytest.fixture
 def supplements(work: InMemoryUnitOfWork, clock: FakeClock) -> SupplementService:
-    images = ImageService(InMemoryImageStorage(), FakeImageConverter())
+    images = ImageService(InMemoryImageStorage(), FakeImageConverter(), FakeDefaultImages())
     return SupplementService(lambda: work, images, clock)
 
 

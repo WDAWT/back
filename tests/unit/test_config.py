@@ -20,7 +20,14 @@ def test_reads_the_environment(env: pytest.MonkeyPatch) -> None:
     "name",
     [
         *("APP_ENV", "DATABASE_URL", "JWT_SECRET", "S3_BUCKET", "S3_SECRET_ACCESS_KEY"),
-        *("SITE_URL", "SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD", "EMAIL_FROM"),
+        *(
+            "SITE_URL",
+            "API_PUBLIC_URL",
+            "SMTP_HOST",
+            "SMTP_USERNAME",
+            "SMTP_PASSWORD",
+            "EMAIL_FROM",
+        ),
     ],
 )
 def test_names_the_missing_variable(env: pytest.MonkeyPatch, name: str) -> None:
@@ -45,6 +52,8 @@ def test_names_the_missing_variable(env: pytest.MonkeyPatch, name: str) -> None:
         ("SITE_URL", "https://front.example/#"),
         ("SITE_URL", "https://front.example/?a=1"),
         ("SITE_URL", "https://someone@front.example"),
+        ("API_PUBLIC_URL", "api.example"),
+        ("API_PUBLIC_URL", "https://api.example/?a=1"),
         ("SMTP_USERNAME", "clé"),
         ("SMTP_PASSWORD", "mot de passe à changer"),
         ("SMTP_PASSWORD", "hunter2\n"),

@@ -1,14 +1,18 @@
 """Rules on images: where they are stored, and in which order they are replaced."""
 
 import re
+from dataclasses import replace
+from decimal import Decimal
 from uuid import UUID
 
 import pytest
 
 from src.domain.exceptions import ImageTooLargeError
 from src.domain.model.image import MAX_FILE_BYTES, ImageSlot, supplement_prefix, user_prefix
+from src.domain.model.meal import MealSupplement
 from src.domain.services.images import ImageService
-from tests.fakes.images import FakeImageConverter, InMemoryImageStorage
+from tests.fakes.images import FakeDefaultImages, FakeImageConverter, InMemoryImageStorage
+from tests.unit.helpers import ALICE, a_supplement
 
 USER = UUID("11111111-1111-4111-8111-111111111111")
 SUPPLEMENT = UUID("22222222-2222-4222-8222-222222222222")
@@ -47,7 +51,7 @@ def storage() -> InMemoryImageStorage:
 
 @pytest.fixture
 def images(storage: InMemoryImageStorage) -> ImageService:
-    return ImageService(storage, FakeImageConverter())
+    return ImageService(storage, FakeImageConverter(), FakeDefaultImages())
 
 
 @pytest.mark.parametrize(
@@ -129,7 +133,9 @@ async def test_the_new_image_stays_when_the_old_one_cannot_be_deleted(
     storage = BrokenStorage()
     row = Row("old")
 
-    key = await ImageService(storage, FakeImageConverter()).replace(AVATAR, b"photo", row.save)
+    key = await ImageService(storage, FakeImageConverter(), FakeDefaultImages()).replace(
+        AVATAR, b"photo", row.save
+    )
 
     assert row.key == key
     assert key in storage.images
@@ -137,7 +143,7 @@ async def test_the_new_image_stays_when_the_old_one_cannot_be_deleted(
 
 
 async def test_a_failed_save_is_reported_even_if_the_storage_fails_too() -> None:
-    images = ImageService(BrokenStorage(), FakeImageConverter())
+    images = ImageService(BrokenStorage(), FakeImageConverter(), FakeDefaultImages())
 
     with pytest.raises(RuntimeError, match="database unreachable"):
         await images.replace(AVATAR, b"photo", Row().refuse)
@@ -163,9 +169,35 @@ async def test_deleting_everything_stops_if_the_storage_fails(
 
     assert set(storage.images) == {f"{user_prefix(SUPPLEMENT)}b"}
     with pytest.raises(ConnectionError):
-        await ImageService(BrokenStorage(), FakeImageConverter()).delete_all(user_prefix(USER))
+        await ImageService(BrokenStorage(), FakeImageConverter(), FakeDefaultImages()).delete_all(
+            user_prefix(USER)
+        )
 
 
 def test_the_address_of_an_image(images: ImageService) -> None:
     assert images.url("users/1/avatar/1.webp") == "https://images.test/users/1/avatar/1.webp"
     assert images.url(None) is None
+
+
+@pytest.mark.parametrize(
+    ("changes", "url"),
+    [
+        ({"image_key": "users/1/photo.webp"}, "https://images.test/users/1/photo.webp"),
+        # Never both, except after going back to an older version for a while.
+        (
+            {"image_key": "users/1/photo.webp", "default_image": "zinc"},
+            "https://images.test/users/1/photo.webp",
+        ),
+        ({"default_image": "zinc"}, "https://api.test/zinc.webp"),
+        ({}, "https://api.test/magnesium.webp"),
+        ({"default_image": "retired"}, "https://api.test/magnesium.webp"),
+        ({"name": "Tribulus"}, "https://api.test/capsules.webp"),
+    ],
+)
+def test_the_image_of_a_supplement_is_the_same_everywhere(
+    images: ImageService, changes: dict[str, str], url: str
+) -> None:
+    supplement = replace(a_supplement(ALICE), **changes)  # type: ignore[arg-type]
+
+    assert images.url_for(supplement) == url
+    assert images.url_for(MealSupplement.of(supplement, Decimal(1))) == url

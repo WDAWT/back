@@ -9,6 +9,7 @@ from typing import Unpack
 from uuid import UUID, uuid4
 
 from src.domain.exceptions import DoseUnitInUseError, ForbiddenError, NotFoundError
+from src.domain.model.default_image import check_default_image
 from src.domain.model.image import ImageSlot, supplement_prefix
 from src.domain.model.nutrition import Nutrition
 from src.domain.model.restock_list import bought_again
@@ -63,7 +64,9 @@ class SupplementService:
         strength: str | None = None,
         timing: str | None = None,
         nutrition: Nutrition | None = None,
+        default_image: str | None = None,
     ) -> Supplement:
+        check_default_image(default_image)
         now = self._clock.now()
         supplement = Supplement(
             id=uuid4(),
@@ -77,6 +80,7 @@ class SupplementService:
             doses=(Dose(self._clock.today(), dose_amount, intakes_per_day, weekdays),),
             timing=timing,
             nutrition=nutrition,
+            default_image=default_image,
             created_at=now,
             updated_at=now,
         ).cleaned()
@@ -104,6 +108,9 @@ class SupplementService:
             await work.supplements.update(updated)
             await forget_email(work, updated, user, self._clock.today())
             await work.commit()
+        if updated.image_key != supplement.image_key:
+            # A default image has just taken its place.
+            await self._images.discard(supplement.image_key)
         return updated
 
     async def delete(self, user: User, supplement_id: UUID) -> None:
@@ -129,6 +136,7 @@ class SupplementService:
         )
 
     async def delete_image(self, user: User, supplement_id: UUID) -> None:
+        """Back to the automatic image: also forgets the default one that was chosen."""
         await self._images.discard(await self._save_image(user, supplement_id, None))
 
     async def _save_image(self, user: User, supplement_id: UUID, key: str | None) -> str | None:
@@ -137,7 +145,7 @@ class SupplementService:
             supplement = await work.supplements.lock(supplement_id)
             check_owner(supplement, user)
             await work.supplements.update(
-                replace(supplement, image_key=key, updated_at=self._clock.now())
+                replace(supplement, image_key=key, default_image=None, updated_at=self._clock.now())
             )
             await work.commit()
         return supplement.image_key

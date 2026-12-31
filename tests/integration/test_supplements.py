@@ -75,6 +75,8 @@ async def test_a_visitor_reads_a_program_and_a_supplement(
         "id": created["id"],
         "owner_id": created["owner_id"],
         "image_url": supplement["image_url"],
+        "image_source": "photo",
+        "default_image": None,
     }
     assert supplement["image_url"].endswith(".webp")
     assert program.status_code == 200
@@ -92,7 +94,9 @@ async def test_only_the_name_and_the_dose_are_required(
         "weekdays": WEEK,
         "days_per_week": 7,
         "description": None,
-        "image_url": None,
+        "image_url": created["image_url"],
+        "image_source": "automatic",
+        "default_image": None,
         "purchase_url": None,
         "affiliate_code": None,
         "strength": None,
@@ -199,7 +203,9 @@ async def test_editing_tells_a_missing_field_from_a_cleared_one(
     )
 
     assert response.status_code == 200
-    assert response.json() == created | {"name": "Zinc", "purchase_url": None}
+    # Its image follows its name.
+    image = {"image_url": response.json()["image_url"]}
+    assert response.json() == created | {"name": "Zinc", "purchase_url": None} | image
     assert (await client.get(path(created))).json() == response.json()
 
 
@@ -213,14 +219,14 @@ async def test_a_new_dose_keeps_the_history_until_the_unit_changes(
     await client.patch(path(created), json={"dose_amount": 3}, headers=alice)
     days = ["sunday", "tuesday", "sunday"]
     await client.patch(path(created), json={"dose_amount": 4, "weekdays": days}, headers=alice)
-    await client.patch(path(created), json={"name": "Zinc"}, headers=alice)
+    await client.patch(path(created), json={"timing": "at noon"}, headers=alice)
 
     # In the order of the week, each one once.
     days = ["tuesday", "sunday"]
     assert await doses(container, created) == [(10, 2, WEEK), (0, 4, days)]
     edited = (await client.get(path(created))).json()
     dose = {"dose_amount": 4, "weekdays": days, "days_per_week": 2}
-    assert edited == created | {"name": "Zinc"} | dose
+    assert edited == created | {"timing": "at noon"} | dose
 
     await client.patch(path(created), json={"dose_unit": "gram"}, headers=alice)
 

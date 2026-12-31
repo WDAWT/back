@@ -62,6 +62,7 @@ class MealSupplement:
     supplement_id: UUID
     name: str
     image_key: str | None
+    default_image: str | None
     dose_unit: DoseUnit
     # Of the supplement itself, not of this quantity.
     unit_nutrition: Nutrition | None
@@ -74,6 +75,7 @@ class MealSupplement:
             supplement_id=supplement.id,
             name=supplement.name,
             image_key=supplement.image_key,
+            default_image=supplement.default_image,
             dose_unit=supplement.dose_unit,
             unit_nutrition=supplement.nutrition,
             quantity=quantity,
