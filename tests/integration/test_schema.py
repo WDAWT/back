@@ -23,6 +23,7 @@ from src.adapters.sqlalchemy.models import (
     FeedbackPostRow,
     FeedbackVoteRow,
     FoodRow,
+    HealthChartRow,
     HealthEntryRow,
     MealFoodRow,
     MealRow,
@@ -56,6 +57,7 @@ PLANNED_BENCH = UUID(int=11)
 BENCH_PRESS = UUID(int=13)
 NEW_YEAR = UUID(int=14)
 DONE_BENCH = UUID(int=15)
+WEEK = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 PROGRESS = UUID(int=16)
 
 
@@ -102,6 +104,7 @@ def dose(**changes: object) -> DoseRow:
         "starts_on": date(2027, 1, 8),
         "dose_amount": Decimal("0.001"),
         "intakes_per_day": 1,
+        "weekdays": WEEK,
         "days_per_week": 7,
     }
     return DoseRow(**values | changes)
@@ -339,6 +342,18 @@ def health_entry(**changes: object) -> HealthEntryRow:
     return HealthEntryRow(**values | changes)
 
 
+def health_chart(**changes: object) -> HealthChartRow:
+    values: dict[str, object] = {
+        "id": uuid4(),
+        "owner_id": ALICE,
+        "position": 1,
+        "settings": {"indicators": ["weight"]},
+        "created_at": NOW,
+        "updated_at": NOW,
+    }
+    return HealthChartRow(**values | changes)
+
+
 SCORES = ("sleep_quality", "digestion_quality", "stress_level", "pain_level", "fatigue_level")
 # January 1, 2027 is a Friday.
 MONDAY = date(2027, 1, 4)
@@ -380,7 +395,9 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         token(),
         supplement(purchase_url="https://shop.example/creatine"),
         dose(),
-        dose(days_per_week=1),
+        dose(weekdays=["sunday"], days_per_week=1),
+        # As v0.7 writes it.
+        dose(weekdays=None, days_per_week=1),
         restock(quantity=Decimal("0.001")),
         notification(),
         notification(supplement_id=MAGNESIUM),
@@ -410,6 +427,8 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         health_entry(sleep_minutes=0, sleep_quality=0, digestion_quality=0, stress_level=0),
         health_entry(sleep_minutes=1440, pain_level=10, fatigue_level=10),
         health_entry(sleep_minutes=None, has_soreness=False),
+        health_entry(sleep_minutes=None, weight_kg=Decimal("0.001")),
+        health_entry(sleep_minutes=None, weight_kg=Decimal(500)),
         health_entry(sleep_minutes=None, notes="Tired"),
         health_entry(has_soreness=True),
         health_entry(has_soreness=True, soreness_areas="Legs"),
@@ -436,6 +455,7 @@ async def session(container: Container) -> AsyncIterator[AsyncSession]:
         one_done(position=2, reps=1, weight_kg=Decimal("0.001")),
         one_done(position=2, reps=1000, weight_kg=Decimal("22.5")),
         chart(name="Strength", settings={}),
+        health_chart(name="Weight", settings={}),
         # Two charts can have the same position while their owner moves them.
         chart(position=1),
         chart_exercise(),
@@ -477,6 +497,9 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (dose(intakes_per_day=0), "ck_doses_intakes_per_day_positive"),
         (dose(days_per_week=0), "ck_doses_days_per_week_range"),
         (dose(days_per_week=8), "ck_doses_days_per_week_range"),
+        (dose(weekdays=[]), "ck_doses_weekdays"),
+        (dose(weekdays=["Monday"]), "ck_doses_weekdays"),
+        (dose(weekdays=[*WEEK, "monday"]), "ck_doses_weekdays"),
         (restock(quantity=Decimal(0)), "ck_restocks_quantity_positive"),
         (notification(title=""), "ck_notifications_title_not_empty"),
         (notification(description=""), "ck_notifications_description_not_empty"),
@@ -527,6 +550,8 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (health_entry(owner_id=uuid4()), "fk_health_entries_owner_id_users"),
         (health_entry(period="month"), "ck_health_entries_period"),
         (health_entry(period="week"), "ck_health_entries_week_starts_on_monday"),
+        (health_entry(weight_kg=0), "ck_health_entries_weight_kg"),
+        (health_entry(weight_kg=Decimal("500.001")), "ck_health_entries_weight_kg"),
         (health_entry(sleep_minutes=-1), "ck_health_entries_sleep_minutes"),
         (health_entry(sleep_minutes=1441), "ck_health_entries_sleep_minutes"),
         *(
@@ -598,6 +623,9 @@ async def test_accepts_a_valid_row(session: AsyncSession, row: Base) -> None:
         (chart(owner_id=uuid4()), "fk_charts_owner_id_users"),
         (chart(position=0), "ck_charts_position_positive"),
         (chart(name=""), "ck_charts_name_not_empty"),
+        (health_chart(owner_id=uuid4()), "fk_health_charts_owner_id_users"),
+        (health_chart(position=0), "ck_health_charts_position_positive"),
+        (health_chart(name=""), "ck_health_charts_name_not_empty"),
         (chart_exercise(chart_id=uuid4()), "fk_chart_exercises_chart_id_charts"),
         (chart_exercise(exercise_id=uuid4()), "fk_chart_exercises_exercise_id_exercises"),
         (chart_exercise(position=0), "ck_chart_exercises_position_positive"),
@@ -767,7 +795,7 @@ async def test_deleting_deletes_everything_that_depends_on_it(session: AsyncSess
             *(token(), restock(), notification(supplement_id=MAGNESIUM), notification()),
             *(meal_food(), meal_supplement(), diet_day_meal(), diet_day_meal(meal_time=time(20))),
             *(email_link(), vote(), health_entry(), one_set(), restock_calendar()),
-            *(one_done(), chart_exercise()),
+            *(one_done(), chart_exercise(), health_chart()),
         ]
     )
     await session.flush()

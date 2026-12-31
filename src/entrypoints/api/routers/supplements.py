@@ -6,12 +6,12 @@ from fastapi import APIRouter
 from src.entrypoints.api.deps import CurrentUser, Services
 from src.entrypoints.api.errors import ErrorResponse
 from src.entrypoints.api.schemas.image import ImageResponse
-from src.entrypoints.api.schemas.nutrition import with_nutrition
 from src.entrypoints.api.schemas.supplement import (
     CreateSupplementRequest,
     EditSupplementRequest,
     MySupplement,
     SupplementResponse,
+    fields_of,
 )
 from src.entrypoints.api.uploads import IMAGE_BODY, UploadedImage
 
@@ -58,7 +58,7 @@ async def create_supplement(
     body: CreateSupplementRequest, user: CurrentUser, services: Services
 ) -> SupplementResponse:
     """Only the name and the dose are required. Add the image afterwards, with its own route."""
-    supplement = await services.supplements.create(user, **with_nutrition(body))
+    supplement = await services.supplements.create(user, **fields_of(body))
     return SupplementResponse.of(supplement, services.images)
 
 
@@ -76,7 +76,7 @@ async def edit_supplement(
     change once you have recorded a purchase, or once a meal uses this supplement. When it changes,
     send the nutrition again: the former values are erased.
     """
-    supplement = await services.supplements.update(user, supplement_id, **with_nutrition(body))
+    supplement = await services.supplements.update(user, supplement_id, **fields_of(body))
     return SupplementResponse.of(supplement, services.images)
 
 

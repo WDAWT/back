@@ -135,19 +135,16 @@ class ChartSettings:
 
     def cleaned(self) -> ChartSettings:
         """Ready to be saved: tidies the names and checks the rules."""
-        _check_choices("exercises", self.exercise_ids, MAX_CHART_EXERCISES)
-        _check_choices("muscles", self.muscles, len(Muscle))
-        _check_choices("methods", self.methods, len(LiftMethod))
+        check_choices("exercises", self.exercise_ids, MAX_CHART_EXERCISES)
+        check_choices("muscles", self.muscles, len(Muscle))
+        check_choices("methods", self.methods, len(LiftMethod))
         workouts = tuple(clean_required("name of a workout", name, 100) for name in self.workouts)
-        _check_choices("workouts", workouts, MAX_CHART_WORKOUTS)
-        _check_choices("indicators", self.indicators, 2)
+        check_choices("workouts", workouts, MAX_CHART_WORKOUTS)
+        check_choices("indicators", self.indicators, 2)
         if not self.indicators:
             raise InvalidInputError("Choose one or two indicators.")
-        if self.goal is not None and not is_storable(self.goal):
-            raise InvalidInputError(
-                f"The goal must be more than 0 and at most {MAX_QUANTITY}, with 3 decimals at most."
-            )
-        _check_choices("colors", self.colors, MAX_COLORS)
+        check_goal(self.goal)
+        check_choices("colors", self.colors, MAX_COLORS)
         for key, color in self.colors.items():
             if len(key) > MAX_COLOR_KEY or color not in COLORS:
                 raise InvalidInputError(
@@ -268,7 +265,14 @@ def _usual_split(settings: ChartSettings, volume_only: bool) -> Split:
     return Split.MUSCLE if volume_only else Split.ALL
 
 
-def _check_choices(name: str, chosen: Collection[object], most: int) -> None:
+def check_goal(goal: Decimal | None) -> None:
+    if goal is not None and not is_storable(goal):
+        raise InvalidInputError(
+            f"The goal must be more than 0 and at most {MAX_QUANTITY}, with 3 decimals at most."
+        )
+
+
+def check_choices(name: str, chosen: Collection[object], most: int) -> None:
     if len(chosen) > most:
         raise InvalidInputError(f"A chart has at most {most} {name}.")
     if len(set(chosen)) != len(chosen):

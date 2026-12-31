@@ -25,8 +25,9 @@ from tests.integration.helpers import (
 )
 
 API = "/api/v1"
+WEEK = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 COMPLETE = MAGNESIUM | {
-    "days_per_week": 5,
+    "weekdays": ["monday", "wednesday", "saturday"],
     "description": "Bisglycinate.\nFor the muscles.",
     "purchase_url": "https://example.com/magnesium",
     "affiliate_code": "ALICE10",
@@ -40,18 +41,23 @@ def path(supplement: dict[str, Any]) -> str:
     return f"{API}/supplements/{supplement['id']}"
 
 
-async def doses(container: Container, supplement: dict[str, Any]) -> list[tuple[int, float, int]]:
-    """How many days ago each dose started, its amount and its number of days per week."""
+async def doses(
+    container: Container, supplement: dict[str, Any]
+) -> list[tuple[int, float, list[str]]]:
+    """How many days ago each dose started, its amount and its days."""
     async with container.database.engine.connect() as connection:
         rows = await connection.execute(
             text(
                 "SELECT (now() AT TIME ZONE 'Europe/Paris')::date - starts_on,"
-                " dose_amount::float, days_per_week"
+                " dose_amount::float, weekdays, days_per_week"
                 " FROM doses WHERE supplement_id = :id ORDER BY starts_on"
             ),
             {"id": supplement["id"]},
         )
-        return [(row[0], row[1], row[2]) for row in rows]
+        found = rows.all()
+    # For v0.7, which reads their number only.
+    assert all(len(row.weekdays) == row.days_per_week for row in found)
+    return [(row[0], row[1], row[2]) for row in found]
 
 
 async def test_a_visitor_reads_a_program_and_a_supplement(
@@ -65,6 +71,7 @@ async def test_a_visitor_reads_a_program_and_a_supplement(
 
     # Everything a visitor can see, and nothing else: no restock, no stock, no reminder.
     assert supplement == COMPLETE | {
+        "days_per_week": 3,
         "id": created["id"],
         "owner_id": created["owner_id"],
         "image_url": supplement["image_url"],
@@ -82,6 +89,7 @@ async def test_only_the_name_and_the_dose_are_required(
     assert created == MAGNESIUM | {
         "id": created["id"],
         "owner_id": created["owner_id"],
+        "weekdays": WEEK,
         "days_per_week": 7,
         "description": None,
         "image_url": None,
@@ -145,7 +153,13 @@ async def test_a_dose_keeps_its_exact_value(
         ({"intakes_per_day": 0}, "invalid_dose"),
         ({"intakes_per_day": 40000}, "invalid_dose"),
         ({"intakes_per_day": 1.5}, "validation_error"),
+        ({"weekdays": []}, "invalid_dose"),
+        ({"weekdays": ["monday", "someday"]}, "validation_error"),
+        ({"weekdays": None}, "validation_error"),
+        # What the front end v0.7 sends.
+        ({"days_per_week": 0}, "invalid_dose"),
         ({"days_per_week": 8}, "invalid_dose"),
+        ({"days_per_week": None}, "validation_error"),
         ({"purchase_url": "javascript:alert(1)"}, "invalid_purchase_url"),
     ],
     ids=str,
@@ -197,16 +211,63 @@ async def test_a_new_dose_keeps_the_history_until_the_unit_changes(
         await connection.execute(text("UPDATE doses SET starts_on = starts_on - 10"))
 
     await client.patch(path(created), json={"dose_amount": 3}, headers=alice)
-    await client.patch(path(created), json={"dose_amount": 4, "days_per_week": 3}, headers=alice)
+    days = ["sunday", "tuesday", "sunday"]
+    await client.patch(path(created), json={"dose_amount": 4, "weekdays": days}, headers=alice)
     await client.patch(path(created), json={"name": "Zinc"}, headers=alice)
 
-    assert await doses(container, created) == [(10, 2, 7), (0, 4, 3)]
+    # In the order of the week, each one once.
+    days = ["tuesday", "sunday"]
+    assert await doses(container, created) == [(10, 2, WEEK), (0, 4, days)]
     edited = (await client.get(path(created))).json()
-    assert edited == created | {"name": "Zinc", "dose_amount": 4, "days_per_week": 3}
+    dose = {"dose_amount": 4, "weekdays": days, "days_per_week": 2}
+    assert edited == created | {"name": "Zinc"} | dose
 
     await client.patch(path(created), json={"dose_unit": "gram"}, headers=alice)
 
-    assert await doses(container, created) == [(0, 4, 3)]
+    assert await doses(container, created) == [(0, 4, days)]
+
+
+async def test_the_front_end_of_the_previous_version(
+    client: httpx.AsyncClient, alice: Headers
+) -> None:
+    """It only knows how many days there are, until it is replaced."""
+    created = await add_supplement(client, alice, days_per_week=5)
+    assert (created["weekdays"], created["days_per_week"]) == (WEEK[:5], 5)
+
+    async def edited(**changes: object) -> tuple[list[str], int]:
+        response = await client.patch(path(created), json=changes, headers=alice)
+        assert response.status_code == 200, response.text
+        return response.json()["weekdays"], response.json()["days_per_week"]
+
+    assert await edited(days_per_week=2) == (WEEK[:2], 2)
+    # The days win, and stay when something else changes.
+    assert await edited(weekdays=["friday"], days_per_week=3) == (["friday"], 1)
+    assert await edited(dose_amount=5) == (["friday"], 1)
+
+
+async def test_the_doses_written_by_the_previous_version(
+    client: httpx.AsyncClient, container: Container, alice: Headers
+) -> None:
+    """During the deployment, v0.7 writes the number of days, and nothing of the days."""
+    created = await add_supplement(client, alice, weekdays=["tuesday", "friday"])
+    async with container.database.engine.begin() as connection:
+        # A new dose, then a change of the one of today.
+        await connection.execute(
+            text(
+                "INSERT INTO doses"
+                " (supplement_id, starts_on, dose_amount, intakes_per_day, days_per_week)"
+                " SELECT supplement_id, starts_on - 10, 1, 1, 4 FROM doses"
+            )
+        )
+        await connection.execute(
+            text("UPDATE doses SET days_per_week = 3 WHERE cardinality(weekdays) = 2")
+        )
+
+    read = (await client.get(path(created))).json()
+    assert read == created | {"weekdays": WEEK[:3], "days_per_week": 3}
+    # The next change writes all of them again.
+    await client.patch(path(created), json={"dose_amount": 6}, headers=alice)
+    assert await doses(container, created) == [(10, 1, WEEK[:4]), (0, 6, WEEK[:3])]
 
 
 async def test_a_simultaneous_change_waits_then_starts_from_the_new_dose(
@@ -219,7 +280,7 @@ async def test_a_simultaneous_change_waits_then_starts_from_the_new_dose(
     async with container.database.unit_of_work() as work:
         supplement = await work.supplements.lock(UUID(created["id"]))
         second = asyncio.create_task(
-            client.patch(path(created), json={"days_per_week": 3}, headers=alice)
+            client.patch(path(created), json={"weekdays": ["friday"]}, headers=alice)
         )
         await asyncio.sleep(0.3)
         assert not second.done()
@@ -227,8 +288,9 @@ async def test_a_simultaneous_change_waits_then_starts_from_the_new_dose(
         await work.supplements.update(supplement.edited({"dose_amount": Decimal(5)}, today))
         await work.commit()
 
-    assert (await second).json() == created | {"dose_amount": 5, "days_per_week": 3}
-    assert await doses(container, created) == [(10, 2, 7), (0, 5, 3)]
+    dose = {"dose_amount": 5, "weekdays": ["friday"], "days_per_week": 1}
+    assert (await second).json() == created | dose
+    assert await doses(container, created) == [(10, 2, WEEK), (0, 5, ["friday"])]
 
 
 async def test_the_image_is_public_until_it_is_replaced_or_removed(
@@ -445,7 +507,6 @@ async def test_nobody_sees_half_of_a_change(
         dose_unit=grams[0],
         dose_amount=grams[1],
         intakes_per_day=1,
-        days_per_week=7,
     )
     await asyncio.gather(edit_then_delete(), read(), read(), read())
 

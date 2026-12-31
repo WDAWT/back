@@ -157,7 +157,7 @@ async def test_refused_restocks(
 async def test_dates_and_quantities_at_the_limits(
     client: httpx.AsyncClient, alice: Headers
 ) -> None:
-    forever = await add_supplement(client, alice, dose_amount=0.001, days_per_week=1)
+    forever = await add_supplement(client, alice, dose_amount=0.001, weekdays=["sunday"])
     long_ago = await add_supplement(client, alice)
     await buy(client, alice, forever, ago(0), 9999999.999)
     await buy(client, alice, long_ago, "0001-01-01", 0.001)

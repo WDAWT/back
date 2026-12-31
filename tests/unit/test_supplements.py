@@ -18,7 +18,15 @@ from src.domain.exceptions import (
 )
 from src.domain.model.image import ImageSlot, supplement_prefix
 from src.domain.model.nutrition import Nutrition
-from src.domain.model.supplement import Dose, DoseUnit, Supplement, SupplementChanges
+from src.domain.model.supplement import (
+    EVERY_DAY,
+    Dose,
+    DoseUnit,
+    Supplement,
+    SupplementChanges,
+    Weekday,
+    usual_weekdays,
+)
 from src.domain.model.user import User
 from src.domain.services.images import ImageService
 from src.domain.services.supplements import SupplementService
@@ -28,6 +36,7 @@ from tests.fakes.unit_of_work import InMemoryUnitOfWork
 from tests.unit.helpers import ADMIN, ALICE, BOB, RICE, a_meal
 
 DAY = timedelta(days=1)
+MONDAY, TUESDAY, WEDNESDAY, _, FRIDAY, _, SUNDAY = Weekday
 WHEY = Nutrition(Decimal(113), carbs=Decimal("1.5"), protein=Decimal(24), fat=Decimal("1.2"))
 
 
@@ -62,7 +71,6 @@ async def add_magnesium(supplements: SupplementService, owner: User = ALICE) -> 
         dose_amount=Decimal(2),
         dose_unit=DoseUnit.CAPSULE,
         intakes_per_day=2,
-        days_per_week=7,
     )
 
 
@@ -76,7 +84,7 @@ async def test_only_the_name_and_the_dose_are_required(
         owner_id=ALICE.id,
         name="Magnesium",
         dose_unit=DoseUnit.CAPSULE,
-        doses=(Dose(clock.today(), Decimal(2), intakes_per_day=2, days_per_week=7),),
+        doses=(Dose(clock.today(), Decimal(2), intakes_per_day=2, weekdays=EVERY_DAY),),
         created_at=clock.now(),
         updated_at=clock.now(),
     )
@@ -144,7 +152,7 @@ async def test_accepted_doses(supplements: SupplementService, amount: str) -> No
         *({"dose_amount": Decimal(amount)} for amount in ("0", "-1", "0.0001", "2.0005")),
         *({"dose_amount": Decimal(amount)} for amount in ("10000000", "1e999999", "1e-999999")),
         *({"intakes_per_day": number} for number in (-1, 0, 101)),
-        *({"days_per_week": number} for number in (-1, 0, 8)),
+        {"weekdays": ()},
     ],
     ids=str,
 )
@@ -247,14 +255,50 @@ async def test_a_new_dose_starts_today_and_keeps_the_previous_one(
     magnesium = await add_magnesium(supplements)
     clock.advance(10 * DAY)
 
-    edited = await supplements.update(ALICE, magnesium.id, days_per_week=3)
+    edited = await supplements.update(ALICE, magnesium.id, weekdays=(MONDAY, FRIDAY))
 
     today = clock.today()
     assert edited.doses == (
-        Dose(today - 10 * DAY, Decimal(2), intakes_per_day=2, days_per_week=7),
-        Dose(today, Decimal(2), intakes_per_day=2, days_per_week=3),
+        Dose(today - 10 * DAY, Decimal(2), intakes_per_day=2, weekdays=EVERY_DAY),
+        Dose(today, Decimal(2), intakes_per_day=2, weekdays=(MONDAY, FRIDAY)),
     )
     assert edited.dose == edited.doses[-1]
+
+
+async def test_the_days_are_put_in_order_each_one_once(
+    supplements: SupplementService, clock: FakeClock
+) -> None:
+    magnesium = await add_magnesium(supplements)
+    chosen = await supplements.create(
+        ALICE,
+        name="Iron",
+        dose_amount=Decimal(1),
+        dose_unit=DoseUnit.TABLET,
+        intakes_per_day=1,
+        weekdays=(SUNDAY, FRIDAY, MONDAY, FRIDAY),
+    )
+    clock.advance(DAY)
+
+    same = await supplements.update(ALICE, chosen.id, weekdays=(FRIDAY, MONDAY, SUNDAY, MONDAY))
+    others = await supplements.update(ALICE, chosen.id, weekdays=(FRIDAY, MONDAY, TUESDAY))
+
+    assert magnesium.dose.weekdays == EVERY_DAY == tuple(Weekday)
+    assert chosen.dose.weekdays == (MONDAY, FRIDAY, SUNDAY)
+    # The same days are not a new dose. As many other days are.
+    assert same.doses == chosen.doses
+    assert [dose.weekdays for dose in others.doses] == [
+        (MONDAY, FRIDAY, SUNDAY),
+        (MONDAY, TUESDAY, FRIDAY),
+    ]
+
+
+def test_the_days_of_a_dose_that_only_says_how_many_they_are() -> None:
+    assert usual_weekdays(1) == (MONDAY,)
+    assert usual_weekdays(3) == (MONDAY, TUESDAY, WEDNESDAY)
+    assert usual_weekdays(7) == EVERY_DAY
+    for number in (-1, 0, 8):
+        with pytest.raises(InvalidDoseError):
+            usual_weekdays(number)
 
 
 async def test_changing_the_dose_again_on_the_same_day_replaces_it(
@@ -293,7 +337,7 @@ async def test_changing_the_unit_erases_the_previous_doses(
     edited = await supplements.update(ALICE, magnesium.id, dose_unit=DoseUnit.GRAM)
 
     assert edited.dose_unit == DoseUnit.GRAM
-    assert edited.doses == (Dose(clock.today(), Decimal(3), intakes_per_day=2, days_per_week=7),)
+    assert edited.doses == (Dose(clock.today(), Decimal(3), intakes_per_day=2),)
 
 
 async def test_the_nutrition_is_optional(supplements: SupplementService) -> None:
@@ -303,7 +347,6 @@ async def test_the_nutrition_is_optional(supplements: SupplementService) -> None
         dose_amount=Decimal(1),
         dose_unit=DoseUnit.SCOOP,
         intakes_per_day=1,
-        days_per_week=7,
         nutrition=WHEY,
     )
     assert whey.nutrition == WHEY

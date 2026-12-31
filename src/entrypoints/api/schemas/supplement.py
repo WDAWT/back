@@ -1,15 +1,19 @@
 from datetime import date
 from decimal import Decimal
-from typing import Self
+from typing import Any, Self
 from uuid import UUID
 
 from pydantic import MISSING, BaseModel, ConfigDict, Field
 
 from src.domain.model.stock import Stock
-from src.domain.model.supplement import EVERY_DAY, DoseUnit, Supplement
+from src.domain.model.supplement import DoseUnit, Supplement, Weekday, usual_weekdays
 from src.domain.services.images import ImageService
 from src.entrypoints.api.schemas.base import RequestBody
-from src.entrypoints.api.schemas.nutrition import NutritionRequest, NutritionResponse
+from src.entrypoints.api.schemas.nutrition import (
+    NutritionRequest,
+    NutritionResponse,
+    with_nutrition,
+)
 
 NAME = "1 to 100 characters"
 DESCRIPTION = "At most 2000 characters"
@@ -19,7 +23,13 @@ STRENGTH = "Free text such as the milligrams per capsule, at most 100 characters
 DOSE_AMOUNT = "Quantity per intake, in `dose_unit`, with at most 3 decimals"
 DOSE_UNIT = "What the doses and the stock are counted in"
 INTAKES_PER_DAY = "Number of intakes on a day it is taken, from 1 to 100"
-DAYS_PER_WEEK = "Number of days it is taken each week, from 1 to 7"
+WEEKDAYS = "The days it is taken, at least one. Nothing is taken on the others"
+DAYS_PER_WEEK = "Number of `weekdays`"
+# The front end v0.7 calls this version of the API until it is replaced.
+OLD_DAYS_PER_WEEK = (
+    "Send `weekdays` instead: this is only read without them. The first days of the week, from 1"
+    " to 7"
+)
 TIMING = "Free text such as the moments of the day, at most 200 characters"
 NUTRITION = (
     "What it brings to a meal: for one `dose_unit`, or for 100 g or 100 ml when it is counted in"
@@ -35,6 +45,7 @@ class CreateSupplementRequest(RequestBody):
                 "dose_amount": 2,
                 "dose_unit": "capsule",
                 "intakes_per_day": 2,
+                "weekdays": ["monday", "wednesday", "friday"],
                 "strength": "400 mg par gélule",
                 "timing": "au réveil et au coucher",
                 "purchase_url": "https://example.com/magnesium",
@@ -46,7 +57,12 @@ class CreateSupplementRequest(RequestBody):
     dose_amount: Decimal = Field(description=DOSE_AMOUNT)
     dose_unit: DoseUnit = Field(description=DOSE_UNIT)
     intakes_per_day: int = Field(description=INTAKES_PER_DAY)
-    days_per_week: int = Field(default=EVERY_DAY, description=DAYS_PER_WEEK)
+    weekdays: list[Weekday] | MISSING = Field(
+        default=MISSING, description=f"{WEEKDAYS}. Every day by default"
+    )
+    days_per_week: int | MISSING = Field(
+        default=MISSING, description=OLD_DAYS_PER_WEEK, deprecated=True
+    )
     description: str | None = Field(default=None, description=DESCRIPTION)
     purchase_url: str | None = Field(default=None, description=PURCHASE_URL)
     affiliate_code: str | None = Field(default=None, description=AFFILIATE_CODE)
@@ -62,13 +78,27 @@ class EditSupplementRequest(RequestBody):
     dose_amount: Decimal | MISSING = Field(default=MISSING, description=DOSE_AMOUNT)
     dose_unit: DoseUnit | MISSING = Field(default=MISSING, description=DOSE_UNIT)
     intakes_per_day: int | MISSING = Field(default=MISSING, description=INTAKES_PER_DAY)
-    days_per_week: int | MISSING = Field(default=MISSING, description=DAYS_PER_WEEK)
+    weekdays: list[Weekday] | MISSING = Field(default=MISSING, description=WEEKDAYS)
+    days_per_week: int | MISSING = Field(
+        default=MISSING, description=OLD_DAYS_PER_WEEK, deprecated=True
+    )
     description: str | MISSING | None = Field(default=MISSING, description=DESCRIPTION)
     purchase_url: str | MISSING | None = Field(default=MISSING, description=PURCHASE_URL)
     affiliate_code: str | MISSING | None = Field(default=MISSING, description=AFFILIATE_CODE)
     strength: str | MISSING | None = Field(default=MISSING, description=STRENGTH)
     timing: str | MISSING | None = Field(default=MISSING, description=TIMING)
     nutrition: NutritionRequest | MISSING | None = Field(default=MISSING, description=NUTRITION)
+
+
+def fields_of(body: CreateSupplementRequest | EditSupplementRequest) -> dict[str, Any]:
+    """What was sent, as the use cases expect it."""
+    fields = with_nutrition(body)
+    days_per_week = fields.pop("days_per_week", None)
+    if "weekdays" in fields:
+        fields["weekdays"] = tuple(fields["weekdays"])
+    elif days_per_week is not None:
+        fields["weekdays"] = usual_weekdays(days_per_week)
+    return fields
 
 
 class SupplementResponse(BaseModel):
@@ -85,7 +115,8 @@ class SupplementResponse(BaseModel):
     dose_amount: float = Field(description=DOSE_AMOUNT)
     dose_unit: DoseUnit
     intakes_per_day: int
-    days_per_week: int
+    weekdays: list[Weekday] = Field(description=f"{WEEKDAYS}. In the order of the week")
+    days_per_week: int = Field(description=DAYS_PER_WEEK, deprecated=True)
     timing: str | None
     nutrition: NutritionResponse | None = Field(description=NUTRITION)
 
@@ -105,7 +136,8 @@ class SupplementResponse(BaseModel):
             dose_amount=float(supplement.dose.amount),
             dose_unit=supplement.dose_unit,
             intakes_per_day=supplement.dose.intakes_per_day,
-            days_per_week=supplement.dose.days_per_week,
+            weekdays=list(supplement.dose.weekdays),
+            days_per_week=len(supplement.dose.weekdays),
             timing=supplement.timing,
             nutrition=None if nutrition is None else NutritionResponse.of(nutrition),
         )

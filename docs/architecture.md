@@ -255,6 +255,17 @@ Every answer is reviewed: the records, what got better and the last time are com
 
 A new chart comes last. `PUT /users/me/charts/order` works like the order of the days.
 
+### Health charts
+
+`/health-charts` and `/users/me/health-charts` work like the routes above, on the health entries. They share the periods, the units and the change in %, and have their own settings, table and service. A page takes two queries whatever the number of charts: the charts, and every entry of their owner.
+
+- A chart shows one to six indicators, one curve for each. The answer has the real values, their change in %, and the average, the lowest and the highest of each curve: the front end needs nothing else to make kilograms, minutes and scores out of 10 readable together.
+- `entry_period` says whether a point comes from the entry of a day or of a week, which the front end does not name the same way.
+- The indicators are always in the order of `HealthIndicator`, whatever the request says, and `goal` is for the first one.
+- `HealthHistory` reads the entries once for all the charts. [Database](database.md#health-charts) gives its rules, and why a week counts for seven days.
+- Only their owner reads them, even when the entries are shared: the charts are a tool, and the entries are what the setting is about. Anyone else, an admin included, gets the same 404 as for a chart that does not exist.
+- `repr` gives neither the settings nor the numbers, like that of `HealthEntry`.
+
 ## Days
 
 The `kind` of a day decides what it contains:

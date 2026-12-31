@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 from uuid import uuid4
 
@@ -37,6 +38,7 @@ DAY, WEEK = HealthPeriod.DAY, HealthPeriod.WEEK
 TODAY, MONDAY = date(2027, 1, 15), date(2027, 1, 11)
 # Every answer of the form.
 COMPLETE: HealthAnswers = {
+    "weight_kg": Decimal("72.4"),
     "sleep_minutes": 440,
     "sleep_quality": 7,
     "digestion_quality": 8,
@@ -98,6 +100,8 @@ def set_up(work: InMemoryUnitOfWork, user: User, **settings: Any) -> User:
     [
         COMPLETE,
         # The two ends of each scale.
+        {"weight_kg": Decimal("0.001")},
+        {"weight_kg": Decimal(500)},
         {"sleep_minutes": 0},
         {"sleep_minutes": 1440},
         {"sleep_quality": 0, "digestion_quality": 0, "stress_level": 0},
@@ -121,6 +125,10 @@ def test_valid_answers_stay_as_they_are(answers: dict[str, Any]) -> None:
         ({"notes": None}, EmptyHealthEntryError),
         ({"notes": "  \n"}, EmptyHealthEntryError),
         ({"soreness_areas": " "}, EmptyHealthEntryError),
+        *(
+            ({"weight_kg": Decimal(weight)}, InvalidInputError)
+            for weight in ("0", "-1", "500.001", "72.0001", "1e999999", "1e-999999")
+        ),
         ({"sleep_minutes": -1}, InvalidInputError),
         ({"sleep_minutes": 1441}, InvalidInputError),
         *(

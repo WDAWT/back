@@ -161,6 +161,62 @@ def test_going_back_keeps_every_exercise(empty_database_url: str) -> None:
     assert run(empty_database_url, names) == kept
 
 
+A_DOSE = """
+INSERT INTO users (id, email, username, password_hash, roles, restock_reminders_enabled,
+    created_at, updated_at)
+VALUES (uuidv7(), 'alice@example.com', 'Alice', 'hash', '{user}', false, now(), now());
+INSERT INTO supplements (id, owner_id, name, dose_unit, created_at, updated_at)
+SELECT gen_random_uuid(), id, 'Zinc', 'capsule', now(), now() FROM users;
+INSERT INTO doses (supplement_id, starts_on, dose_amount, intakes_per_day, days_per_week)
+SELECT id, date '2027-01-01' + days, 1.5, 2, days
+FROM supplements, unnest(ARRAY[1, 3, 7]) AS days
+"""
+
+
+def test_a_number_of_days_becomes_the_first_days_of_the_week(empty_database_url: str) -> None:
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "c4e81b6f03da")
+    run(empty_database_url, *A_DOSE.split(";"))
+    kept = "SELECT starts_on, dose_amount, intakes_per_day, days_per_week FROM doses ORDER BY 1"
+    before = run(empty_database_url, kept)
+
+    command.upgrade(config, "1d9e4b7c2a50")
+
+    days = "SELECT array_to_string(weekdays, ' ') FROM doses ORDER BY starts_on"
+    week = "monday tuesday wednesday thursday friday saturday sunday"
+    assert run(empty_database_url, days) == [("monday",), ("monday tuesday wednesday",), (week,)]
+    assert run(empty_database_url, kept) == before
+
+    # Going back only loses which days they are.
+    command.downgrade(config, "c4e81b6f03da")
+    assert run(empty_database_url, kept) == before
+
+
+SOME_ENTRIES = """
+INSERT INTO users (id, email, username, password_hash, roles, restock_reminders_enabled,
+    created_at, updated_at)
+VALUES (uuidv7(), 'alice@example.com', 'Alice', 'hash', '{user}', false, now(), now());
+INSERT INTO health_entries (id, owner_id, period, starts_on, weight_kg, sleep_minutes, created_at,
+    updated_at)
+SELECT gen_random_uuid(), users.id, 'day', date '2027-01-01' + day, weight, sleep, now(), now()
+FROM users, (VALUES (1, 72.4, 440), (2, 72.5, NULL), (3, NULL, 0)) AS typed (day, weight, sleep)
+"""
+
+
+def test_going_back_only_loses_the_weights(empty_database_url: str) -> None:
+    """An entry that holds nothing else goes too: it would say nothing any more."""
+    config = alembic_config(empty_database_url)
+    command.upgrade(config, "6a3f08d5e9b1")
+    run(empty_database_url, *SOME_ENTRIES.split(";"))
+
+    command.downgrade(config, "1d9e4b7c2a50")
+
+    kept = "SELECT extract(day FROM starts_on)::int, sleep_minutes FROM health_entries ORDER BY 1"
+    assert run(empty_database_url, kept) == [(2, 440), (4, 0)]
+    command.upgrade(config, "head")
+    assert run(empty_database_url, "SELECT count(weight_kg) FROM health_entries") == [(0,)]
+
+
 def test_the_catalogue_says_what_a_piece_weighs(empty_database_url: str) -> None:
     config = alembic_config(empty_database_url)
     weights = "SELECT count(*), count(piece_weight), sum(piece_weight) FROM foods"
