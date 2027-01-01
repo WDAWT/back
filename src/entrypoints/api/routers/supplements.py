@@ -57,7 +57,11 @@ async def read_supplement(supplement_id: UUID, services: Services) -> Supplement
 async def create_supplement(
     body: CreateSupplementRequest, user: CurrentUser, services: Services
 ) -> SupplementResponse:
-    """Only the name and the dose are required. Add the image afterwards, with its own route."""
+    """Only the name and the dose are required.
+
+    Add a photo afterwards, with its own route. Without one, `default_image` or the name gives an
+    image.
+    """
     supplement = await services.supplements.create(user, **fields_of(body))
     return SupplementResponse.of(supplement, services.images)
 
@@ -103,7 +107,7 @@ async def delete_supplement(supplement_id: UUID, user: CurrentUser, services: Se
 async def replace_image(
     supplement_id: UUID, user: CurrentUser, image: UploadedImage, services: Services
 ) -> ImageResponse:
-    """A JPEG, PNG or WebP file of 5 MB at most."""
+    """A JPEG, PNG or WebP file of 5 MB at most. It takes the place of the default image."""
     key = await services.supplements.replace_image(user, supplement_id, image)
     return ImageResponse(url=services.image_storage.public_url(key))
 
@@ -115,4 +119,5 @@ async def replace_image(
     responses={401: ERROR, 403: ERROR, 404: ERROR},
 )
 async def delete_image(supplement_id: UUID, user: CurrentUser, services: Services) -> None:
+    """The photo or the default image that was chosen. The name then finds one again."""
     await services.supplements.delete_image(user, supplement_id)

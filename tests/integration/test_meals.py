@@ -124,7 +124,7 @@ async def test_a_supplement_in_a_meal(client: httpx.AsyncClient, alice: Headers)
             "supplement": {
                 "id": magnesium["id"],
                 "name": "Magnesium",
-                "image_url": None,
+                "image_url": magnesium["image_url"],
                 "dose_unit": "capsule",
                 "nutrition": None,
             },

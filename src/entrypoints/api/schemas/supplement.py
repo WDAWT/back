@@ -6,7 +6,13 @@ from uuid import UUID
 from pydantic import MISSING, BaseModel, ConfigDict, Field
 
 from src.domain.model.stock import Stock
-from src.domain.model.supplement import DoseUnit, Supplement, Weekday, usual_weekdays
+from src.domain.model.supplement import (
+    DoseUnit,
+    ImageSource,
+    Supplement,
+    Weekday,
+    usual_weekdays,
+)
 from src.domain.services.images import ImageService
 from src.entrypoints.api.schemas.base import RequestBody
 from src.entrypoints.api.schemas.nutrition import (
@@ -35,6 +41,8 @@ NUTRITION = (
     "What it brings to a meal: for one `dose_unit`, or for 100 g or 100 ml when it is counted in"
     " grams or in milliliters. `null` when it does not matter."
 )
+
+DEFAULT_IMAGE = "The `id` of one of the default images, from `GET /default-images`"
 
 
 class CreateSupplementRequest(RequestBody):
@@ -69,6 +77,9 @@ class CreateSupplementRequest(RequestBody):
     strength: str | None = Field(default=None, description=STRENGTH)
     timing: str | None = Field(default=None, description=TIMING)
     nutrition: NutritionRequest | None = Field(default=None, description=NUTRITION)
+    default_image: str | None = Field(
+        default=None, description=f"{DEFAULT_IMAGE}. Without it, the name finds one"
+    )
 
 
 class EditSupplementRequest(RequestBody):
@@ -88,6 +99,13 @@ class EditSupplementRequest(RequestBody):
     strength: str | MISSING | None = Field(default=MISSING, description=STRENGTH)
     timing: str | MISSING | None = Field(default=MISSING, description=TIMING)
     nutrition: NutritionRequest | MISSING | None = Field(default=MISSING, description=NUTRITION)
+    default_image: str | MISSING | None = Field(
+        default=MISSING,
+        description=(
+            f"{DEFAULT_IMAGE}. It replaces the photo, which is deleted. `null` forgets the choice:"
+            " the name finds an image again, unless there is a photo"
+        ),
+    )
 
 
 def fields_of(body: CreateSupplementRequest | EditSupplementRequest) -> dict[str, Any]:
@@ -108,7 +126,13 @@ class SupplementResponse(BaseModel):
     owner_id: UUID
     name: str
     description: str | None
-    image_url: str | None
+    image_url: str = Field(
+        description="The photo of its owner, or the default image they chose, or the automatic one"
+    )
+    image_source: ImageSource = Field(
+        description="`photo` and `chosen` are up to the owner, `automatic` comes from the name"
+    )
+    default_image: str | None = Field(description="The `id` of the one its owner chose")
     purchase_url: str | None
     affiliate_code: str | None
     strength: str | None
@@ -128,7 +152,9 @@ class SupplementResponse(BaseModel):
             owner_id=supplement.owner_id,
             name=supplement.name,
             description=supplement.description,
-            image_url=images.url(supplement.image_key),
+            image_url=images.url_for(supplement),
+            image_source=supplement.image_source,
+            default_image=supplement.default_image,
             purchase_url=supplement.purchase_url,
             affiliate_code=supplement.affiliate_code,
             strength=supplement.strength,

@@ -15,7 +15,7 @@ from src.domain.services.feedback import FeedbackService
 from src.domain.services.images import ImageService
 from src.domain.services.users import UserService
 from tests.fakes.clock import FakeClock
-from tests.fakes.images import FakeImageConverter, InMemoryImageStorage
+from tests.fakes.images import FakeDefaultImages, FakeImageConverter, InMemoryImageStorage
 from tests.fakes.unit_of_work import InMemoryUnitOfWork
 from tests.unit.helpers import a_meal, a_supplement
 
@@ -37,7 +37,9 @@ def clock() -> FakeClock:
 
 @pytest.fixture
 def users(work: InMemoryUnitOfWork, storage: InMemoryImageStorage, clock: FakeClock) -> UserService:
-    return UserService(lambda: work, ImageService(storage, FakeImageConverter()), clock)
+    return UserService(
+        lambda: work, ImageService(storage, FakeImageConverter(), FakeDefaultImages()), clock
+    )
 
 
 @pytest.fixture
@@ -188,7 +190,11 @@ async def test_an_account_stays_whole_if_its_images_cannot_be_deleted(
         async def delete_prefix(self, prefix: str) -> None:
             raise ConnectionError("storage unreachable")
 
-    service = UserService(lambda: work, ImageService(BrokenStorage(), FakeImageConverter()), clock)
+    service = UserService(
+        lambda: work,
+        ImageService(BrokenStorage(), FakeImageConverter(), FakeDefaultImages()),
+        clock,
+    )
 
     with pytest.raises(ConnectionError):
         await service.delete(alice.id)
@@ -206,7 +212,9 @@ async def test_an_account_deleted_during_an_upload_leaves_no_image(
             await super().upload(key, content)
 
     storage = SlowStorage()
-    service = UserService(lambda: work, ImageService(storage, FakeImageConverter()), clock)
+    service = UserService(
+        lambda: work, ImageService(storage, FakeImageConverter(), FakeDefaultImages()), clock
+    )
 
     with pytest.raises(NotFoundError):
         await service.replace_avatar(alice.id, b"photo")

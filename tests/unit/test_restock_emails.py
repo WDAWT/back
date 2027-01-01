@@ -25,7 +25,7 @@ from src.domain.services.restock_emails import RestockEmailService
 from src.domain.services.restocks import RestockService
 from src.domain.services.supplements import SupplementService
 from tests.fakes.clock import FakeClock
-from tests.fakes.images import FakeImageConverter, InMemoryImageStorage
+from tests.fakes.images import FakeDefaultImages, FakeImageConverter, InMemoryImageStorage
 from tests.fakes.mailer import FakeMailer
 from tests.fakes.unit_of_work import InMemoryUnitOfWork, InMemoryUserRepository
 from tests.unit.helpers import ALICE, BOB, CREATED, add, buy
@@ -315,7 +315,7 @@ async def test_a_smaller_dose_above_the_threshold_for_a_day_only(
     whey = add_ending("Whey", 16)
     await emails.update(ALICE.id, enabled=True)
     await emails.run()
-    images = ImageService(InMemoryImageStorage(), FakeImageConverter())
+    images = ImageService(InMemoryImageStorage(), FakeImageConverter(), FakeDefaultImages())
     supplements = SupplementService(lambda: work, images, clock)
 
     # Another name changes nothing.

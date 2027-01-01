@@ -111,6 +111,8 @@ class SupplementRow(Base):
     name: Mapped[str] = mapped_column(String(100))
     description: Mapped[str | None] = mapped_column(String(2000))
     image_key: Mapped[str | None] = mapped_column(String(255))
+    # The one its owner chose among those of the site. The photo wins over it.
+    default_image: Mapped[str | None] = mapped_column(String(50))
     purchase_url: Mapped[str | None] = mapped_column(String(2048))
     affiliate_code: Mapped[str | None] = mapped_column(String(100))
     strength: Mapped[str | None] = mapped_column(String(100))

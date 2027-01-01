@@ -8,6 +8,7 @@ VALID_ENV = {
     "CORS_ORIGINS": "https://front.example",
     "DATABASE_URL": "postgresql+asyncpg://user:db-password@localhost:5432/test",
     "JWT_SECRET": "a-test-secret-that-is-long-enough",
+    "API_PUBLIC_URL": "https://api.example",
     "S3_ENDPOINT_URL": "http://localhost:9000",
     "S3_PUBLIC_URL": "http://localhost:9000",
     "S3_BUCKET": "test",

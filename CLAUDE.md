@@ -2,7 +2,7 @@
 
 Backend of WDAWT, a site to share and track food supplements, meals, workouts, training progress, days and how members feel. The name is a joke: in the code, the word is always `supplement`, never `drug`.
 
-At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.8`).
+At the start of a session, read this file, `docs/` and the [WDAWT project board](https://github.com/orgs/WDAWT/projects/1), then resume at the first unfinished lot. Each lot is described in its issues (milestone `v0.9`).
 
 ## Who does what
 
@@ -33,6 +33,7 @@ See `docs/architecture.md`. In short:
 - `dev` and `prod` are both deployed with real PostgreSQL, storage and SMTP server. In-memory fakes are for tests only.
 - Configuration is validated at startup. No secret has a default value or appears in the logs.
 - One handler translates domain errors into HTTP responses. Routes do not catch them.
+- The default images of the supplements are part of the code, and the API serves them. They never go in the storage.
 - The database stores image keys, not URLs. An old image is deleted only after the new one is saved.
 - Timestamps are in UTC with a time zone. "Today" is the date in `Europe/Paris`. The clock is injected.
 - `PATCH` tells a missing field from a cleared one.
@@ -101,6 +102,7 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - Dose changes keep their history, so that the run-out date counts each period with its own dose.
 - A dose says which days of the week it is taken, not how many. The stock only goes down on these days.
 - A supplement in a meal counts in its totals when it has a nutrition, but never changes the stock, which follows the dose.
+- A supplement always has an image: the photo of its owner, else the default image they chose, else the one its name finds, else a plain one for its unit. The one that is found is never stored.
 - Deleting a food, a supplement or a meal removes it from where it was used. The front end warns first.
 - A diet day is a model without a date, not a diary of what was eaten.
 - A workout is a program, and it is public, like a meal. Validating it saves what was really lifted, which never changes the program.
@@ -122,4 +124,4 @@ Only on lots whose issues say they can run in parallel. One agent per lot, with 
 - A supplement causes one e-mail when it reaches the threshold, never one each day. A purchase that leaves it below causes no other one: only the calendar moves.
 - The calendars only go through a file in the iCalendar format, for Apple Calendar and Outlook. The maintainer refuses any API of a calendar, any connected account and any paid service.
 - The event of the calendar never says how much is left: this belongs to the e-mail.
-- v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, the corrections that follow it and v0.8.0 are each delivered in a single pull request per repository, at the request of the maintainer.
+- v0.2.0, v0.3.0, v0.4.0, v0.5.0, v0.6.0, v0.7.0, the corrections that follow it, v0.8.0 and v0.9.0 are each delivered in a single pull request per repository, at the request of the maintainer.
