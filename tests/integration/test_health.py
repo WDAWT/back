@@ -67,7 +67,8 @@ async def test_not_ready_when_the_database_hangs(
     started = clock()
     response = await get_ready(settings, f"postgresql+asyncpg://user@127.0.0.1:{port}/wdawt")
 
-    assert clock() - started < 1
+    # Far from both 0.1 and the 60 seconds of asyncpg: a slow machine changes nothing.
+    assert clock() - started < 10
     assert response.status_code == 503
     assert len(clients) == 1
     clients[0].close()
