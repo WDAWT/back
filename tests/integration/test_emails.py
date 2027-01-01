@@ -123,18 +123,17 @@ async def test_a_silent_server_does_not_hold_the_api(
     assert ticks > 10
 
 
-async def test_many_silent_servers_do_not_hold_the_passwords(
-    settings: Settings, silent_server: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_many_silent_servers_do_not_hold_the_passwords(settings: Settings) -> None:
     """Checking a password also needs a thread, and must not wait for the e-mails to give up."""
-    monkeypatch.setattr(smtp, "TIMEOUT", 0.2)
-    mailer = a_mailer(settings, host="127.0.0.1", port=silent_server)
-    e_mails = [asyncio.create_task(mailer.send(E_MAIL)) for _ in range(40)]
-    await asyncio.sleep(0)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        mailer = a_mailer(settings, host="127.0.0.1", port=silent.getsockname()[1])
+        e_mails = [asyncio.create_task(mailer.send(E_MAIL)) for _ in range(40)]
+        await asyncio.sleep(0)
 
-    password = asyncio.create_task(asyncio.to_thread(int))
-    finished, _ = await asyncio.wait([*e_mails, password], return_when=asyncio.FIRST_COMPLETED)
+        password = asyncio.create_task(asyncio.to_thread(int))
+        finished, _ = await asyncio.wait([*e_mails, password], return_when=asyncio.FIRST_COMPLETED)
 
+    # Without the server, the e-mails fail at once, long before their time limit.
     assert finished == {password}
     failures = await asyncio.gather(*e_mails, return_exceptions=True)
     assert {type(failure) for failure in failures} == {EmailNotSentError}
